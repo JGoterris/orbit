@@ -26,8 +26,8 @@ A single static binary written in Go ([Bubble Tea](https://github.com/charmbrace
 - Several projects, themes, and a local socket to script it from outside.
 - **Plugins**: community [plugins](docs/plugins/index.md) add tabs, columns, commands and service types, drawn by orbit
   so they feel part of it; [writing one](docs/plugins/authoring.md) takes a few functions.
-- **AI agents**: an [MCP server](docs/agents.md#the-mcp-server) (`orbit mcp`) and an optional [skill](docs/agents.md)
-  let Claude Code, Codex, Cursor… start services, read their logs and restart them.
+- **AI agents**: an [MCP server](docs/agents.md#the-mcp-server) (`orbit mcp`) lets Claude Code, Codex, Cursor… start
+  services, read their logs and restart them.
 
 See [all the features](docs/features.md).
 
@@ -83,11 +83,9 @@ services:
 
 ## AI agents
 
-[![skills.sh](https://skills.sh/b/jgoterris/orbit)](https://skills.sh/jgoterris/orbit)
-
-Coding agents (Claude Code, Codex, Cursor…) can drive orbit through its CLI: start the services they need and
-restart them. They can also read the logs directly, so when something fails they get the error output and can debug
-it without you pasting anything. They share the daemon with your TUI, so you see everything they do.
+Coding agents (Claude Code, Codex, Cursor…) can drive orbit: start the services they need and restart them. They can
+also read the logs directly, so when something fails they get the error output and can debug it without you pasting
+anything. They share the daemon with your TUI, so you see everything they do.
 
 orbit is an MCP server for them: add it to your agent once, and it gets tools to see the project, start, stop and
 restart services, read their logs and run tasks, in every project:
@@ -96,26 +94,7 @@ restart services, read their logs and run tasks, in every project:
 orbit mcp install claude       # or codex, gemini, cursor, vscode, opencode
 ```
 
-Or an optional skill teaches them the CLI, without getting stuck on commands that never return. Nothing installs it
-for you:
-
-```bash
-npx skills add JGoterris/orbit --skill orbit   # any agent (skills.sh)
-```
-
-```text
-/plugin marketplace add JGoterris/orbit        # or as a Claude Code plugin
-/plugin install orbit@orbit
-```
-
-The skill relies on commands that are handy in scripts too:
-
-```bash
-orbit up -d [svc…]          # start in the background, return once ready
-orbit status --json         # state of every service
-orbit logs api -n 100 --json   # recent logs, one JSON object per line
-orbit ctl restart api       # restart and wait until ready
-```
+For agents without MCP there is also an optional [skill](docs/agents.md#the-skill) that teaches them the CLI.
 
 See [AI agents](docs/agents.md) for details.
 
