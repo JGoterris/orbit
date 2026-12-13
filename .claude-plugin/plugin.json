@@ -1,7 +1,7 @@
 {
   "name": "orbit",
   "description": "Let Claude start, restart and read the logs of the local services orbit runs for a project.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": { "name": "Jesús Goterris", "email": "contact@jgoterris.com" },
   "homepage": "https://orbit.jgoterris.com/docs/agents/",
   "repository": "https://github.com/JGoterris/orbit",
