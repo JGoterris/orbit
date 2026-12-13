@@ -603,7 +603,7 @@ func (s *Supervisor) Init() error {
 	}
 	// stop what was left running for services no longer in orbit.yaml
 	known := s.Names()
-	project := s.Config().Name
+	project := runner.ProjectOf(s.Config())
 	for name, entry := range saved {
 		if slices.Contains(known, name) {
 			continue
@@ -615,7 +615,7 @@ func (s *Supervisor) Init() error {
 			case entry.Pid != 0 && runner.StopLeftover(name, entry, state.Files(s.stateDir, name)):
 				s.Logs.Append(name, logs.System, fmt.Sprintf("stopped pid %d: %s is no longer in orbit.yaml", entry.Pid, name))
 			case entry.Pid == 0 && runner.RemoveLeftoverContainer(project, name):
-				s.Logs.Append(name, logs.System, fmt.Sprintf("removed container %s: %s is no longer in orbit.yaml", runner.ContainerName(project, name), name))
+				s.Logs.Append(name, logs.System, fmt.Sprintf("removed container %s: %s is no longer in orbit.yaml", runner.ContainerName(project.Scope, name), name))
 			}
 		}()
 	}
@@ -740,6 +740,9 @@ func (s *Supervisor) Start(name string) bool {
 			msg := fmt.Sprintf("port %d is already in use", svc.Port)
 			if who := platform.WhoListens(svc.Port); who != "" {
 				msg += " by " + who
+			}
+			if !svc.AutoPort && s.Config().Worktree != nil {
+				msg += " — another worktree of the project may be using it: `port: auto`, passed on with ${self.port}, gives each copy its own"
 			}
 			s.fail(name, msg, true)
 			return false
@@ -1424,7 +1427,7 @@ func (s *Supervisor) newRunnerLocked(name string, env map[string]string) runner.
 		Exit: func(code *int, signal string) { s.onExit(name, r, code, signal) },
 	}
 	if config.IsCoreType(svc.Type) {
-		r = runner.New(svc, s.cfg.Name, cb, state.Files(s.stateDir, name))
+		r = runner.New(svc, runner.ProjectOf(s.cfg), cb, state.Files(s.stateDir, name))
 	} else {
 		r = s.plugins.NewRunner(svc, cb)
 	}

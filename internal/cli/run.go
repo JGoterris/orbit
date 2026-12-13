@@ -294,7 +294,7 @@ func RunDown(cfg *config.OrbitConfig) int {
 			delete(saved.Services, name)
 			continue
 		}
-		r := runner.New(svc, cfg.Name, runner.Callbacks{Log: func(logs.Stream, string) {}, Exit: func(*int, string) {}}, state.Files(dir, name))
+		r := runner.New(svc, runner.ProjectOf(cfg), runner.Callbacks{Log: func(logs.Stream, string) {}, Exit: func(*int, string) {}}, state.Files(dir, name))
 		if attached, _ := r.Attach(&entry); attached {
 			r.Stop(svc.StopTimeout)
 			report("%s %s %s\n", padEnd(name, 16), green("stopped"), dim(fmt.Sprintf("pid %d", entry.Pid)))
@@ -310,8 +310,8 @@ func RunDown(cfg *config.OrbitConfig) int {
 		case entry.Pid != 0 && runner.StopLeftover(name, entry, state.Files(dir, name)):
 			report("%s %s %s\n", padEnd(name, 16), green("stopped"), dim(fmt.Sprintf("pid %d, no longer in orbit.yaml", entry.Pid)))
 			delete(saved.Services, name)
-		case entry.Pid == 0 && runner.RemoveLeftoverContainer(cfg.Name, name):
-			report("%s %s %s\n", padEnd(name, 16), green("removed"), dim(runner.ContainerName(cfg.Name, name)+", no longer in orbit.yaml"))
+		case entry.Pid == 0 && runner.RemoveLeftoverContainer(runner.ProjectOf(cfg), name):
+			report("%s %s %s\n", padEnd(name, 16), green("removed"), dim(runner.ContainerName(cfg.Scope(), name)+", no longer in orbit.yaml"))
 			delete(saved.Services, name)
 		}
 	}
@@ -320,10 +320,9 @@ func RunDown(cfg *config.OrbitConfig) int {
 		svc := cfg.Services[name]
 		switch svc.Type {
 		case config.TypeDocker:
-			cname := runner.ContainerName(cfg.Name, svc.Name)
-			// docker rm -f also succeeds when there is no container
+			cname := runner.ContainerName(cfg.Scope(), svc.Name)
 			status := dim("not running")
-			if exec.Command("docker", "inspect", "-f", "{{.Id}}", cname).Run() == nil && exec.Command("docker", "rm", "-f", cname).Run() == nil {
+			if runner.RemoveContainer(runner.ProjectOf(cfg), svc.Name) {
 				status = green("removed")
 			}
 			report("%s %s %s\n", padEnd(svc.Name, 16), status, dim(cname))
@@ -474,7 +473,7 @@ func RunLogs(cfg *config.OrbitConfig, names []string, opts LogsOptions) int {
 				argv = append(argv, "-f")
 			}
 			if svc.Type == config.TypeDocker {
-				argv = append(argv, runner.ContainerName(cfg.Name, name))
+				argv = append(argv, runner.ContainerName(cfg.Scope(), name))
 			} else {
 				argv = append(argv, svc.ComposeService)
 			}

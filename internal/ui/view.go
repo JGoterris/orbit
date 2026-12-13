@@ -98,6 +98,9 @@ func (m *Model) renderHeader(W int) string {
 	p := theme.Active()
 	l := newLine(p.PanelAlt)
 	l.add("", " ").bold(p.Accent, "◉ orbit").add(p.Dim, " · ").add(p.Text, m.sup.Config().Name)
+	if wt := m.sup.Config().Worktree; wt != nil {
+		l.add(p.Dim, " ⎇ ").add(p.Cyan, wt.Name)
+	}
 	if prof := m.sup.Config().Profiles; len(prof) > 0 {
 		l.add(p.Dim, " ⚑ ").add(p.Accent, strings.Join(prof, ","))
 	}

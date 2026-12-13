@@ -31,6 +31,9 @@ func (m *Model) Init() tea.Cmd {
 			cmds = append(cmds, m.notify(fmt.Sprintf("this project uses plugin %s, which is not installed: %s", info.Name, info.Install), theme.Active().Yellow))
 		}
 	}
+	if m.opts.Notice != "" {
+		cmds = append(cmds, m.notify(m.opts.Notice, ""))
+	}
 	if errs := m.opts.ThemeErrors; len(errs) > 0 {
 		text := errs[0]
 		if len(errs) > 1 {
@@ -1101,6 +1104,7 @@ func (m *Model) switched(msg projectSwitchedMsg) (tea.Model, tea.Cmd) {
 	opts.Relaunch = msg.relaunch
 	opts.StartWithPicker = false
 	opts.ThemeErrors = nil
+	opts.Notice = ""
 	opts.InitialTheme = m.themeName
 	if opts.Rebind != nil {
 		opts.Rebind(msg.sup)

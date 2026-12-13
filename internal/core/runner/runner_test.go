@@ -140,7 +140,7 @@ func TestProcessRunnerPassesTheServiceEnvironment(t *testing.T) {
 }
 
 func TestExternalRunnerDoesNothing(t *testing.T) {
-	r := New(&config.ServiceConfig{Type: config.TypeExternal}, "p", Callbacks{}, state.ProcFiles{})
+	r := New(&config.ServiceConfig{Type: config.TypeExternal}, Project{Scope: "p"}, Callbacks{}, state.ProcFiles{})
 	ok, _ := r.Attach(nil)
 	if r.Start() != nil || !ok || r.Stop(0) != nil {
 		t.Fatal("an external runner must be a no-op")

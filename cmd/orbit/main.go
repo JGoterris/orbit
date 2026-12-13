@@ -113,6 +113,7 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "%s %v\n", red, err)
 			return nil, false
 		}
+		noteCopied(cfg)
 		return cfg, true
 	}
 	// the commands that talk to an orbit that is running (status, down, ctl, logs) do not need a loadable
@@ -121,6 +122,7 @@ func run(args []string) int {
 	loadClient := func() (*config.OrbitConfig, bool) {
 		cfg, err := config.LoadConfig(opts)
 		if err == nil {
+			noteCopied(cfg)
 			return cfg, true
 		}
 		from := inv.Dir
@@ -283,4 +285,11 @@ func run(args []string) int {
 	// cli.Parse only accepts the commands handled above
 	fmt.Fprintf(os.Stderr, "%s unknown command %q\nrun `orbit --help` for usage\n", red, inv.Sub)
 	return 1
+}
+
+// noteCopied tells on stderr what `worktrees.copy` brought over from the main worktree, so it is never a surprise.
+func noteCopied(cfg *config.OrbitConfig) {
+	if notice := cfg.CopiedNotice(); notice != "" {
+		fmt.Fprintln(os.Stderr, "orbit: "+notice)
+	}
 }

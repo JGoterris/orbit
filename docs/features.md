@@ -57,6 +57,9 @@
   takes it; `${services.db.port}`, `${services.api.url}` and `${self.port}` wire services together anywhere in
   `orbit.yaml`, so no port number is written twice. See
   [configuration](configuration.md#automatic-ports-and-references-between-services).
+- **Git worktrees**: each worktree runs its own copy of the stack, with its own containers, compose project and
+  named volumes, and `worktrees.copy` brings over the untracked files (`.env`…) a new worktree lacks. See
+  [configuration](configuration.md#git-worktrees).
 - Detects **occupied ports** before starting (and tells you which process is using them).
 - Kills **entire process trees** (its own process group): no orphaned
   `vite`/`esbuild` processes hogging ports.

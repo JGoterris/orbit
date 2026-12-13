@@ -215,6 +215,7 @@ func RunTUI(cfg *config.OrbitConfig, opts TUIOptions) int {
 	err := ui.Run(ui.Options{
 		Sup: first, OnQuit: quit,
 		Themes: themes, ThemeOrder: order, CustomThemes: customNames, InitialTheme: initial, ThemeErrors: themeErrors,
+		Notice:     cfg.CopiedNotice(),
 		PluginKeys: userconfig.Read().Keys,
 		Relaunch:   relaunch, StartWithPicker: opts.Bare,
 		// without colours the splash is only noise
@@ -306,6 +307,9 @@ func RunProjects() int {
 			mark = "★"
 		}
 		label := mark + " " + p.Name
+		if wt := config.DetectWorktree(p.Path); wt != nil {
+			label += " ⎇ " + wt.Name
+		}
 		width = max(width, cellWidth(label))
 		rows = append(rows, row{label, p.Path, joinSpace(flags)})
 	}

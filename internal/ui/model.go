@@ -90,6 +90,8 @@ type Options struct {
 	InitialTheme string
 	// ThemeErrors are problems found while loading user themes, shown once as a toast
 	ThemeErrors []string
+	// Notice is shown once as a toast when the app opens
+	Notice string
 	// Relaunch is an orbit.yaml that differs from what the running orbit has: offered as soon as the app opens
 	Relaunch *Relaunch
 	// SaveTheme persists the chosen theme; nil means it is not saved

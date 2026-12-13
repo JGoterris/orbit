@@ -152,12 +152,49 @@ func (c *containerRunner) detach() {
 func (c *containerRunner) KillSync() { c.detach() }
 func (c *containerRunner) Release()  { c.detach() }
 
+// rootLabel says which folder's orbit made a container: two copies of a project with the same name (two clones of
+// its repository) would otherwise take each other's containers for their own.
+const rootLabel = "orbit.root"
+
+// containerOwner is the orbit.root label of the container called name; exists is false when there is no such
+// container. A container from an orbit that did not label it has no owner, and passes for anyone's.
+func containerOwner(name string) (root string, exists bool) {
+	res := proc.Exec([]string{"docker", "inspect", "-f", `{{index .Config.Labels "` + rootLabel + `"}}`, name}, proc.Options{Timeout: 5 * time.Second})
+	if res.Code != 0 {
+		return "", false
+	}
+	root = strings.TrimSpace(res.Stdout)
+	if root == "<no value>" {
+		root = ""
+	}
+	return root, true
+}
+
+// ForeignContainer is the folder of the other orbit project that owns the container orbit would give service, ""
+// when there is no such container or it is this project's.
+func ForeignContainer(p Project, service string) string {
+	if root, exists := containerOwner(ContainerName(p.Scope, service)); exists && root != "" && root != p.Root {
+		return root
+	}
+	return ""
+}
+
+// RemoveContainer removes the container of service, unless it belongs to another copy of the project. It reports
+// whether there was one to remove.
+func RemoveContainer(p Project, service string) bool {
+	name := ContainerName(p.Scope, service)
+	if root, exists := containerOwner(name); !exists || root != "" && root != p.Root {
+		return false
+	}
+	return proc.Exec([]string{"docker", "rm", "-f", name}, proc.Options{Timeout: 15 * time.Second}).Code == 0
+}
+
 // RemoveLeftoverContainer removes the container of a service no longer in orbit.yaml, if orbit labelled it for
-// that service.
-func RemoveLeftoverContainer(project, service string) bool {
-	name := ContainerName(project, service)
+// that service in this project.
+func RemoveLeftoverContainer(p Project, service string) bool {
+	name := ContainerName(p.Scope, service)
 	res := proc.Exec([]string{"docker", "inspect", "-f", `{{index .Config.Labels "orbit.service"}}`, name}, proc.Options{Timeout: 5 * time.Second})
-	if res.Code != 0 || strings.TrimSpace(res.Stdout) != service {
+	if res.Code != 0 || strings.TrimSpace(res.Stdout) != service || ForeignContainer(p, service) != "" {
 		return false
 	}
 	return proc.Exec([]string{"docker", "rm", "-f", name}, proc.Options{Timeout: 15 * time.Second}).Code == 0
@@ -166,14 +203,18 @@ func RemoveLeftoverContainer(project, service string) bool {
 // DockerRunner runs a `docker run` container.
 type DockerRunner struct {
 	containerRunner
-	name string
+	name    string
+	project Project
 }
 
-func newDocker(svc *config.ServiceConfig, project string, cb Callbacks) *DockerRunner {
-	return &DockerRunner{containerRunner: containerRunner{svc: svc, cb: cb}, name: ContainerName(project, svc.Name)}
+func newDocker(svc *config.ServiceConfig, project Project, cb Callbacks) *DockerRunner {
+	return &DockerRunner{containerRunner: containerRunner{svc: svc, cb: cb}, name: ContainerName(project.Scope, svc.Name), project: project}
 }
 
 func (r *DockerRunner) Attach(*state.SavedService) (bool, error) {
+	if ForeignContainer(r.project, r.svc.Name) != "" {
+		return false, nil
+	}
 	res := proc.Exec([]string{"docker", "inspect", "-f", "{{.State.Running}} {{.Id}}", r.name}, proc.Options{Timeout: 5 * time.Second})
 	running, id, _ := strings.Cut(strings.TrimSpace(res.Stdout), " ")
 	if res.Code != 0 || running != "true" || id == "" {
@@ -184,8 +225,14 @@ func (r *DockerRunner) Attach(*state.SavedService) (bool, error) {
 }
 
 func (r *DockerRunner) Start() error {
+	if other := ForeignContainer(r.project, r.svc.Name); other != "" {
+		return fmt.Errorf("container %s belongs to the orbit project in %s: give one of the two another `name:` in orbit.yaml", r.name, other)
+	}
 	proc.Exec([]string{"docker", "rm", "-f", r.name}, proc.Options{Timeout: 15 * time.Second})
 	argv := []string{"docker", "run", "-d", "--name", r.name, "--label", "orbit.service=" + r.svc.Name}
+	if r.project.Root != "" {
+		argv = append(argv, "--label", rootLabel+"="+r.project.Root)
+	}
 	for _, p := range r.svc.Ports {
 		argv = append(argv, "-p", p)
 	}

@@ -308,6 +308,38 @@ tasks:
   edit of `orbit.yaml`: the running services that refer to it restart with the new value, and the ones waiting for it
   start with it. While `orbit.yaml` has edits you have not applied (`U`), it does not move: apply or undo them first.
 
+## Git worktrees
+
+Each linked worktree of a repository (`git worktree add ../shop-feat-x`) is a copy of the project with its own
+orbit: its own daemon, state and logs, side by side with the main worktree's. orbit notices it is in one by itself
+(from the `.git` file git leaves there) and keeps the two copies apart:
+
+- **Containers** of `docker` services are named after the worktree too (`orbit-shop-feat-x-db` instead of
+  `orbit-shop-db`), and **compose projects** get its name (`shop` → `shop-feat-x`), so each copy runs its own.
+- **Named volumes** of `docker` services get its name as well (`pgdata:/data` → `pgdata-feat-x:/data`): the
+  worktree starts with empty data and never touches the main worktree's. Compose volumes follow the compose project.
+  Bind mounts (`./data:/data`) are paths inside the worktree, already apart. Volumes in `docker_args` are left as
+  written.
+- **Ports**: `port: auto` gives each copy its own (see above). A fixed `port:` stays what it is, so the second copy
+  that starts finds it taken; the error says so.
+- The main worktree keeps the names it always had, so nothing that already runs there changes. The TUI header and
+  `orbit projects` show which worktree a project is in (`⎇ feat-x`).
+
+Files git does not track (`.env`, `orbit.local.yaml`…) are not in a new worktree. `worktrees.copy` lists the ones
+orbit copies from the main worktree when they are missing, before it reads them:
+
+```yaml
+worktrees:
+  copy: [.env, orbit.local.yaml, "services/**/.env"]   # paths or globs, relative to orbit.yaml
+```
+
+A file the worktree already has is never overwritten, so its own edits stay. orbit says what it copied (on the
+terminal, or as a toast in the TUI).
+
+Every container orbit creates is labelled with the folder of the project (`orbit.root`), and orbit never adopts,
+replaces or removes a container labelled for another folder. That also protects two clones of a repository that share
+a project name: the second one to start a `docker` service is told to give one of them another `name:`.
+
 ## Healthchecks
 
 `health` accepts shortcuts: `"http://…"`, `"tcp:5432"`, `"container"` or a command (`"pg_isready"`).

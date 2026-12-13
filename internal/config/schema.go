@@ -169,6 +169,8 @@ type OrbitConfig struct {
 	AvailableProfiles []ProfileInfo `json:"availableProfiles"`
 	// Plugins is the `plugins:` section: the plugins the project asks for (or turns off) and their settings
 	Plugins map[string]*PluginConfig `json:"plugins,omitempty"`
+	// Worktree is the linked git worktree the project lives in; nil in a main worktree or outside git
+	Worktree *Worktree `json:"worktree,omitempty"`
 }
 
 // PluginConfig is the entry of a plugin in `plugins:`: `name: true` asks for it, `name: false` turns it off in this

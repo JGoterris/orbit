@@ -621,11 +621,15 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		if cerr != nil {
 			return nil, cerr
 		}
-		c := &OrbitConfig{Name: "orbit", Root: startDir, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{}}
+		wt := DetectWorktree(startDir)
+		c := &OrbitConfig{Name: "orbit", Root: startDir, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{}, Worktree: wt}
 		if len(services) > 0 {
 			c.Name = services[0].ComposeProject
 		}
 		for _, s := range services {
+			if wt != nil {
+				s.ComposeProject = withInstance(s.ComposeProject, wt.Instance)
+			}
 			c.Services[s.Name] = s
 			c.Order = append(c.Order, s.Name)
 		}
@@ -637,6 +641,12 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		fail("config file not found: "+file, "")
 	}
 	root := filepath.Dir(file)
+	base := readYAMLDoc(file)
+	// in a linked worktree, bring over the untracked files it lacks (.env, orbit.local.yaml…) before reading them
+	wt := DetectWorktree(root)
+	if patterns := worktreeCopyPatterns(base); wt != nil && wt.MainRoot != "" && len(patterns) > 0 {
+		wt.Copied = copyFromMain(patterns, wt.MainRoot, root)
+	}
 	vars := map[string]string{}
 	if data, rerr := os.ReadFile(filepath.Join(root, ".env")); rerr == nil {
 		for k, v := range ParseDotEnv(string(data)) {
@@ -652,7 +662,6 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	}
 
 	// the profiles are taken out before anything is merged or interpolated: an inactive one is never evaluated
-	base := readYAMLDoc(file)
 	declared := parseProfiles(base)
 	projectName, _ := asString(base.Get("name"), "name")
 	if projectName == "" {
@@ -703,6 +712,9 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 			return nil, cerr
 		}
 		for _, s := range svcs {
+			if wt != nil {
+				s.ComposeProject = withInstance(s.ComposeProject, wt.Instance)
+			}
 			if _, seen := imported[s.Name]; !seen {
 				importedOrder = append(importedOrder, s.Name)
 			}
@@ -711,7 +723,7 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	}
 
 	c := &OrbitConfig{Root: root, File: file, LocalFile: local, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{},
-		Profiles: orEmpty(active), AvailableProfiles: declared.info}
+		Profiles: orEmpty(active), AvailableProfiles: declared.info, Worktree: wt}
 	c.Name, _ = asString(doc.Get("name"), "name")
 	if c.Name == "" {
 		c.Name = defaultProjectName(root)
@@ -765,6 +777,9 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		svc.Env = merged
 		if svc.Shell == "" {
 			svc.Shell = globalShell
+		}
+		if wt != nil && svc.Type == TypeDocker {
+			svc.Volumes = isolateVolumes(svc.Volumes, wt.Instance)
 		}
 		// compose services get their environment from docker compose itself
 		if svc.Type != TypeCompose {

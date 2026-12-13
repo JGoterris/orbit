@@ -36,8 +36,19 @@ type Runner interface {
 	ContainerID() string
 }
 
-// New is the runner for the type of svc. project is the name of the orbit project.
-func New(svc *config.ServiceConfig, project string, cb Callbacks, files state.ProcFiles) Runner {
+// Project is what a runner needs to know about the copy of the project it runs for.
+type Project struct {
+	// Scope names its containers (config.OrbitConfig.Scope: the project's name, with the worktree's in a linked one)
+	Scope string
+	// Root is the project's folder; the containers orbit makes carry it in the orbit.root label
+	Root string
+}
+
+// ProjectOf is the Project of a loaded configuration.
+func ProjectOf(cfg *config.OrbitConfig) Project { return Project{Scope: cfg.Scope(), Root: cfg.Root} }
+
+// New is the runner for the type of svc.
+func New(svc *config.ServiceConfig, project Project, cb Callbacks, files state.ProcFiles) Runner {
 	switch svc.Type {
 	case config.TypeDocker:
 		return newDocker(svc, project, cb)
@@ -106,7 +117,7 @@ func SplitArgs(cmd string) []string {
 
 var containerUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
 
-// ContainerName is the name of the container orbit gives a docker service.
-func ContainerName(project, service string) string {
-	return strings.ToLower(containerUnsafe.ReplaceAllString("orbit-"+project+"-"+service, "-"))
+// ContainerName is the name of the container orbit gives a docker service; scope is Project.Scope.
+func ContainerName(scope, service string) string {
+	return strings.ToLower(containerUnsafe.ReplaceAllString("orbit-"+scope+"-"+service, "-"))
 }

@@ -11,7 +11,15 @@
       "description": "docker-compose file(s) to import as services. By default the compose file next to orbit.yaml is imported; `false` imports none.",
       "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }, { "const": false }]
     },
-    "compose_project": { "type": "string", "description": "Compose project name used for the imported services." },
+    "compose_project": { "type": "string", "description": "Compose project name used for the imported services. In a linked git worktree orbit adds the worktree's name to it." },
+    "worktrees": {
+      "type": "object",
+      "description": "How a copy of the project in a linked git worktree is set up.",
+      "additionalProperties": false,
+      "properties": {
+        "copy": { "$ref": "#/definitions/stringList", "description": "Untracked files (paths or globs, relative to orbit.yaml) to copy from the main worktree when the worktree lacks them, e.g. [.env, orbit.local.yaml, \"**/.env\"]. Existing files are never overwritten." }
+      }
+    },
     "env": { "$ref": "#/definitions/env", "description": "Variables for all services. ${VAR}, ${VAR:-def}, ${VAR:?error} and ${VAR:+alt} are interpolated, as in compose (also from .env)." },
     "env_file": { "$ref": "#/definitions/envFile", "description": ".env files for all services." },
     "shell": { "type": "string", "description": "Shell that runs cmd, hooks, health and console (default: sh, or cmd.exe on Windows)." },
