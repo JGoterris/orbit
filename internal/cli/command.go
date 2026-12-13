@@ -7,7 +7,7 @@ import (
 )
 
 // Subcommands are the words that select a command; anything else in first position is the TUI's directory.
-var Subcommands = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse"}
+var Subcommands = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp"}
 
 // Invocation is a parsed command line: which command, its arguments and the directory it works on.
 type Invocation struct {
@@ -63,6 +63,8 @@ func Parse(args []string) (Invocation, error) {
 		maxExtra = -1 // any number
 	case "init", "open", "daemon", "validate", "run", "console", "env", "browse":
 		maxExtra = 1
+	case "mcp":
+		maxExtra = 2 // install <agent>
 	}
 	if inv.Sub == "open" && len(rest) != 1 {
 		return inv, usagef("usage: orbit open <project name or path>")
@@ -89,8 +91,8 @@ func Parse(args []string) (Invocation, error) {
 	}
 	if opts.Project != "" {
 		switch {
-		case !slices.Contains([]string{"up", "down", "status", "ctl", "logs", "run", "ls", "graph", "console", "env", "browse"}, inv.Sub):
-			return inv, usagef("-p/--project works with up, down, status, ctl, logs, run, ls, graph, console, env and browse")
+		case !slices.Contains([]string{"up", "down", "status", "ctl", "logs", "run", "ls", "graph", "console", "env", "browse", "mcp"}, inv.Sub):
+			return inv, usagef("-p/--project works with up, down, status, ctl, logs, run, ls, graph, console, env, browse and mcp")
 		case opts.Config != "":
 			return inv, usagef("-p/--project and -c/--config cannot be combined")
 		}

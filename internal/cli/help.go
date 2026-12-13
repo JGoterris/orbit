@@ -22,6 +22,9 @@ usage
   orbit env <svc>            the environment variables of a service (secrets masked; --reveal, --json)
   orbit browse <svc>         open the url (or http://localhost:<port>) of a service in the browser
   orbit run [task] [-- args] run a task of orbit.yaml (no task: list them); args go to the task
+  orbit mcp                  serve the project to an AI agent over MCP (stdin/stdout): overview, status, logs,
+                             start, stop, restart, run_task and reload
+  orbit mcp install <agent>  add orbit to the MCP servers of claude, codex, gemini, cursor, vscode or opencode
   orbit graph                print the dependency graph
   orbit ls                   list services
   orbit init [dir]           generate an orbit.yaml by scanning the project
@@ -35,7 +38,7 @@ usage
 options
   -c, --config <file>        use a specific config file
   -p, --project <name|path>  act on a running or remembered project from anywhere (up, down, status, ctl, logs, run, ls,
-                             graph, console, env, browse)
+                             graph, console, env, browse, mcp)
       --profile <names>      activate profiles of orbit.yaml (a,b or repeat the flag); it is remembered for the project
       --no-profiles          deactivate every profile (ORBIT_PROFILES and the saved selection are ignored too)
   -d, --detach               (up) start the services in an orbit daemon and return once they are ready

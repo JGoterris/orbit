@@ -8,7 +8,7 @@
 - [Plugins](plugins/index.md): install and use plugins, and [write one](plugins/authoring.md).
 - [Themes](themes.md): built-in themes and writing your own.
 - [Scripting & editors](scripting.md): the local socket and its JSON-RPC protocol.
-- [AI agents](agents.md): the optional skill so coding agents can drive orbit.
+- [AI agents](agents.md): the MCP server (`orbit mcp`) and the optional skill, so coding agents can drive orbit.
 - [Platforms](platforms.md): differences between Linux, macOS and Windows.
 - [Upgrading from 0.x](upgrading.md): moving from the TypeScript version.
 

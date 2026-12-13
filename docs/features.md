@@ -60,6 +60,9 @@
 - **Git worktrees**: each worktree runs its own copy of the stack, with its own containers, compose project and
   named volumes, and `worktrees.copy` brings over the untracked files (`.env`…) a new worktree lacks. See
   [configuration](configuration.md#git-worktrees).
+- **MCP server** (`orbit mcp`): coding agents get orbit's own tools (overview, status, logs, start, stop, restart,
+  run a task, reload), and `orbit mcp install claude|codex|gemini|cursor|vscode|opencode` adds it to the agent. See
+  [AI agents](agents.md#the-mcp-server).
 - Detects **occupied ports** before starting (and tells you which process is using them).
 - Kills **entire process trees** (its own process group): no orphaned
   `vite`/`esbuild` processes hogging ports.

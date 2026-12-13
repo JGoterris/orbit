@@ -11,6 +11,8 @@ below it). The services run in a background daemon that the user's orbit TUI sha
 there, and the user may be watching.
 
 Check that it applies: an `orbit.yaml` exists in the working directory or a parent, and `orbit --version` works.
+If you have orbit's MCP tools (`overview`, `status`, `logs`, `start`, `stop`, `restart`, `run_task`, `reload`), use
+them instead of these commands: they do the same and never block. The rules under "Be a good guest" still apply.
 This skill needs orbit 1.4 or later; on an older one, use `orbit daemon` as a background command instead of
 `orbit up -d`, and drop `--json` from `orbit logs`.
 

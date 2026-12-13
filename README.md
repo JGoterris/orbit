@@ -26,8 +26,8 @@ A single static binary written in Go ([Bubble Tea](https://github.com/charmbrace
 - Several projects, themes, and a local socket to script it from outside.
 - **Plugins**: community [plugins](docs/plugins/index.md) add tabs, columns, commands and service types, drawn by orbit
   so they feel part of it; [writing one](docs/plugins/authoring.md) takes a few functions.
-- **AI agents**: an optional [skill](docs/agents.md) teaches Claude Code, Codex, Cursor… to start services,
-  read their logs and restart them through the CLI.
+- **AI agents**: an [MCP server](docs/agents.md#the-mcp-server) (`orbit mcp`) and an optional [skill](docs/agents.md)
+  let Claude Code, Codex, Cursor… start services, read their logs and restart them.
 
 See [all the features](docs/features.md).
 
@@ -89,8 +89,15 @@ Coding agents (Claude Code, Codex, Cursor…) can drive orbit through its CLI: s
 restart them. They can also read the logs directly, so when something fails they get the error output and can debug
 it without you pasting anything. They share the daemon with your TUI, so you see everything they do.
 
-An optional skill teaches them how, without getting stuck on commands that never return. Nothing installs it for
-you:
+orbit is an MCP server for them: add it to your agent once, and it gets tools to see the project, start, stop and
+restart services, read their logs and run tasks, in every project:
+
+```bash
+orbit mcp install claude       # or codex, gemini, cursor, vscode, opencode
+```
+
+Or an optional skill teaches them the CLI, without getting stuck on commands that never return. Nothing installs it
+for you:
 
 ```bash
 npx skills add JGoterris/orbit --skill orbit   # any agent (skills.sh)
@@ -101,7 +108,7 @@ npx skills add JGoterris/orbit --skill orbit   # any agent (skills.sh)
 /plugin install orbit@orbit
 ```
 
-It relies on commands that are handy in scripts too:
+The skill relies on commands that are handy in scripts too:
 
 ```bash
 orbit up -d [svc…]          # start in the background, return once ready

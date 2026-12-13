@@ -23,7 +23,7 @@ orbit console <svc> [-- cmd…]  # the console of `i` on this terminal: the serv
                      # command runs there instead, e.g. `orbit console db -- psql -c 'select 1'`, and its exit code is orbit's
 orbit env <svc> [--reveal] [--json]   # the environment variables of a service, as `e` shows them (secrets masked)
 orbit browse <svc>   # opens its `url` (or http://localhost:<port>) in the browser, as `o` does
-orbit down -p <name|path>      # -p works with up, down, status, ctl, logs, run, ls, graph, console, env and browse: a running or remembered
+orbit down -p <name|path>      # -p works with up, down, status, ctl, logs, run, ls, graph, console, env, browse and mcp: a running or remembered
                      # project, from any folder (status / logs / ctl / down also work while its orbit.yaml is broken or gone)
 orbit down --all     # stops every running orbit and the leftovers of the remembered projects
 orbit graph          # prints the dependency graph
@@ -33,6 +33,8 @@ orbit logs [svc|group…] [-f] [-n 200] [--grep re] [--since 10m] [--json]
                      # prints recent logs without the TUI (works while orbit is open or closed: open, the
                      # streams come interleaved; closed, from the log files, stdout first and then stderr);
                      # --json prints one {"service","stream","text"} object per line ("ts" too while orbit runs)
+orbit mcp            # serves the project to an AI agent over MCP, on stdin/stdout (see AI agents)
+orbit mcp install claude|codex|gemini|cursor|vscode|opencode   # adds it to the MCP servers of that agent
 orbit update [--check]         # updates orbit through the channel it was installed with (see Updating below)
 orbit plugin install|link|ls|upgrade|remove|enable|disable|doctor|logs|dir|new   # plugins: see Plugins
 orbit <plugin> [args…]         # the command of a plugin, with the arguments as typed (`orbit plugin ls` lists them)

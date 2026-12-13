@@ -92,11 +92,16 @@ func run(args []string) int {
 	var target *cli.Target
 	if inv.Options.Project != "" {
 		t, err := cli.ResolveProject(inv.Options.Project)
-		if err != nil {
+		switch {
+		case err == nil:
+			target, inv.Dir = &t, t.Root
+		case inv.Sub == "mcp":
+			// an editor that did not fill in ${workspaceFolder}: the server still starts, on the folder it runs in
+			fmt.Fprintf(os.Stderr, "orbit: %v (serving the project of the current folder)\n", err)
+		default:
 			fmt.Fprintf(os.Stderr, "%s %v\n", red, err)
 			return 1
 		}
-		target, inv.Dir = &t, t.Root
 	}
 
 	opts := config.LoadOptions{Dir: inv.Dir, File: inv.Options.Config, SavedProfiles: state.SavedProfiles}
@@ -174,6 +179,11 @@ func run(args []string) int {
 		return cli.RunPlugin(inv.Options, inv.Rest)
 	case "projects":
 		return cli.RunProjects()
+	case "mcp":
+		if len(inv.Rest) > 0 {
+			return cli.RunMCPCommand(inv.Rest)
+		}
+		return cli.RunMCP(opts)
 	case "init":
 		dir := inv.Dir
 		if dir == "" {
