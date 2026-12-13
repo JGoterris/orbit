@@ -11,7 +11,7 @@ orbit daemon [dir]   # the background supervisor on its own (the TUI starts it w
 orbit up [svc|group] # without TUI: starts and shows logs (ctrl+c to stop)
 orbit up -d [svc|group]        # starts them in the background daemon and returns once they are ready
 orbit down           # stops whatever orbit left running; also quits an orbit that is open (TUI or `up`)
-orbit status [--json]          # state of the services of a running orbit (TUI or `orbit up`)
+orbit status [--json]          # state of the services of a running orbit (TUI or `orbit up`); oneshot tasks read `✓ done`
 orbit ctl start|stop|restart|toggle [svc|group…]   # drives a running orbit from another terminal
                      # (restart of a group: only its members that are up; a service named alone starts if down)
                      # (with nothing running, start / restart / toggle start the daemon first)

@@ -56,6 +56,25 @@ func age(ms int64) string {
 	return fmt.Sprintf("%dh%02dm", s/3600, s%3600/60)
 }
 
+// statusDetail is the DETAIL column of `orbit status`: the error or health of a service, and for a oneshot task
+// how long it took once done, or that it is one while there is nothing else to say.
+func statusDetail(s supervisor.ServiceState) string {
+	switch {
+	case s.Error != "":
+		return s.Error
+	case s.Health != "":
+		return s.Health
+	case s.Oneshot && s.Status == supervisor.Exited && s.StartedAt != 0 && s.StoppedAt >= s.StartedAt:
+		if ms := s.StoppedAt - s.StartedAt; ms < 10_000 {
+			return fmt.Sprintf("took %.1fs", float64(ms)/1000)
+		}
+		return "took " + age(s.StoppedAt-s.StartedAt)
+	case s.Oneshot:
+		return "task"
+	}
+	return ""
+}
+
 // RunStatus shows the state of the services of an orbit that is running (`orbit status`).
 func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 	client := connectIPC(cfg)
@@ -81,7 +100,8 @@ func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 	}
 	now := time.Now().UnixMilli()
 	memOf := func(s supervisor.ServiceState) string {
-		if len(s.Mem) == 0 || s.StartedAt == 0 {
+		// a service that is down keeps its last sample: it is not using that memory any more
+		if len(s.Mem) == 0 || s.StartedAt == 0 || (s.Pid == 0 && s.ContainerID == "") {
 			return ""
 		}
 		out := metrics.FormatBytes(s.Mem[len(s.Mem)-1])
@@ -108,11 +128,8 @@ func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 		if s.StartedAt != 0 && (s.Pid != 0 || s.ContainerID != "") {
 			up = age(now - s.StartedAt)
 		}
-		detail := s.Error
-		if detail == "" {
-			detail = s.Health
-		}
-		rows = append(rows, []string{s.Name, string(s.Status), pid, up, memOf(s), detail})
+		text, _ := statusText(s)
+		rows = append(rows, []string{s.Name, text, pid, up, memOf(s), statusDetail(s)})
 	}
 	widths := make([]int, len(header))
 	for i, h := range header {
@@ -125,13 +142,13 @@ func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 	for i, h := range header {
 		cells[i] = padEnd(h, widths[i])
 	}
-	fmt.Println(bold(strings.Join(cells, "  ")))
+	fmt.Println(bold(strings.TrimRight(strings.Join(cells, "  "), " ")))
 	for i, r := range rows {
 		out := make([]string, len(r))
 		for j, v := range r {
 			out[j] = padEnd(v, widths[j])
 			if j == 1 {
-				if paint := statusColor[services[i].Status]; paint != nil {
+				if _, paint := statusText(services[i]); paint != nil {
 					out[j] = paint(out[j])
 				}
 			}

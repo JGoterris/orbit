@@ -20,6 +20,7 @@ import (
 	"github.com/JGoterris/orbit/internal/ipc"
 	"github.com/JGoterris/orbit/internal/projects"
 	"github.com/JGoterris/orbit/internal/state"
+	"github.com/JGoterris/orbit/internal/ui/theme"
 )
 
 // Version is the version orbit reports to its clients over the socket; main sets it.
@@ -77,6 +78,22 @@ func (p *prefixer) print(service string, stream logs.Stream, raw string) {
 var statusColor = map[supervisor.Status]func(string) string{
 	supervisor.Healthy: green, supervisor.Running: cyan, supervisor.Unhealthy: yellow,
 	supervisor.Crashed: red, supervisor.Failed: red, supervisor.Stopped: dim,
+}
+
+// statusText is a status as the TUI shows it, icon and label (a oneshot task that finished OK is "✓ done", one that
+// runs is "running"), and its colour, nil for the transitional states.
+func statusText(st supervisor.ServiceState) (string, func(string) string) {
+	style := theme.StyleFor(string(st.Status), st.Oneshot)
+	paint := statusColor[st.Status]
+	if st.Oneshot {
+		switch st.Status {
+		case supervisor.Exited:
+			paint = green
+		case supervisor.Starting:
+			paint = yellow
+		}
+	}
+	return style.Icon + " " + style.Label, paint
 }
 
 func waitSignal() {
@@ -169,8 +186,8 @@ func RunUp(cfg *config.OrbitConfig, names []string, detach bool) int {
 		if same {
 			return
 		}
-		if paint := statusColor[st.Status]; paint != nil {
-			printf("%s %s\n", pf.color(name)(padEnd(name, pf.width)+" │"), paint("● "+string(st.Status)))
+		if text, paint := statusText(st); paint != nil {
+			printf("%s %s\n", pf.color(name)(padEnd(name, pf.width)+" │"), paint(text))
 		}
 	})
 

@@ -298,6 +298,14 @@ func TestOneshotTasksGateDependentsOnSuccess(t *testing.T) {
 	if s.State("build").Status != Exited || !s.IsReady("build") {
 		t.Fatalf("build = %s", s.State("build").Status)
 	}
+	if !s.State("build").Oneshot || s.State("app").Oneshot {
+		t.Fatal("State must say which services are oneshot tasks")
+	}
+	for _, st := range s.Snapshot() {
+		if st.Oneshot != (st.Name == "build" || st.Name == "broken") {
+			t.Fatalf("snapshot of %s: oneshot = %v", st.Name, st.Oneshot)
+		}
+	}
 	// already done: starting another dependent does not re-run it
 	s.Stop("app", StopOptions{})
 	s.Start("app")

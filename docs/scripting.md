@@ -18,5 +18,8 @@ Requests: `hello`, `snapshot`, `logs`, `start` / `stop` / `restart` / `toggle` (
 (`{"logs": true}` to receive `state` and `log` notifications; `config` and `configPending` come with `states`) and
 `shutdown`, and, for the [plugins](plugins/index.md) of the project, `plugins`, `pluginData`, `pluginAction`,
 `pluginOptions` and `pluginSections` (the `plugin` notification carries what a plugin does on its own).
+A service's state (in `snapshot`, `state` notifications and `orbit status --json`) carries `"oneshot": true` for a
+[`oneshot`](configuration.md) task: its `status` stays the raw one, so `exited` means it finished with exit code 0
+(shown as `✓ done` by `orbit status` and the TUI), and a failure is `crashed`.
 Linux, macOS and WSL2 use Unix sockets; Windows uses a named pipe
 (`\\.\pipe\orbit-<hash>`).

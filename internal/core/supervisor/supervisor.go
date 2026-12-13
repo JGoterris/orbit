@@ -83,7 +83,9 @@ type ServiceState struct {
 	Watch     string   `json:"watch,omitempty"`
 	WaitingOn []string `json:"waitingOn,omitempty"`
 	// Adopted: attached to a container that was already running: quitting orbit leaves it running
-	Adopted bool      `json:"adopted,omitempty"`
+	Adopted bool `json:"adopted,omitempty"`
+	// Oneshot mirrors the config: a task that runs to completion, whose Exited means it finished OK
+	Oneshot bool      `json:"oneshot,omitempty"`
 	CPU     []float64 `json:"cpu"`
 	Mem     []float64 `json:"mem"`
 	// Resources is memory against its limit, and sustained growth; nil until there is something to say
@@ -294,9 +296,17 @@ func (s *Supervisor) State(name string) ServiceState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if st := s.states[name]; st != nil {
-		return *st
+		return s.withConfig(*st)
 	}
 	return ServiceState{Name: name}
+}
+
+// withConfig fills in what a state takes from the config, which a reload may change. Callers hold s.mu.
+func (s *Supervisor) withConfig(st ServiceState) ServiceState {
+	if svc := s.cfg.Services[st.Name]; svc != nil {
+		st.Oneshot = svc.Oneshot
+	}
+	return st
 }
 
 func (s *Supervisor) Snapshot() []ServiceState {
@@ -304,7 +314,7 @@ func (s *Supervisor) Snapshot() []ServiceState {
 	defer s.mu.Unlock()
 	out := make([]ServiceState, 0, len(s.cfg.Order))
 	for _, n := range s.cfg.Order {
-		out = append(out, *s.states[n])
+		out = append(out, s.withConfig(*s.states[n]))
 	}
 	return out
 }
