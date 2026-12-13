@@ -27,14 +27,25 @@ import (
 // Nothing here may write to stdout, which is the protocol's.
 
 const mcpInstructions = `orbit runs the local services of this project (processes, containers, docker compose) as orbit.yaml
-describes them, in a background daemon shared with the orbit TUI and CLI the user may have open.
+describes them, in a background daemon shared with the orbit TUI and CLI the user may have open: whatever you do
+shows up there, and the user may be watching.
 
 - overview: what the project has (services with their ports and urls, groups, tasks, profiles). Start here.
 - status: what is running now, its health and errors; logs: their recent output (grep to search).
 - start / stop / restart services or groups (start also starts orbit in the background); run_task runs a task of
   orbit.yaml to completion and returns its output; reload applies edits made to orbit.yaml.
-Every tool acts on the project of the folder the agent works in; ` + "`project`" + ` (a name or a path) picks another one.
-After changing code, a service with ` + "`watch`" + ` restarts by itself; check status and logs instead of restarting it.`
+Every tool acts on the project of the folder you work in; ` + "`project`" + ` (a name or a path) picks another one.
+
+- After changing code, a service with ` + "`watch`" + ` restarts by itself: check its status and logs instead of restarting it.
+- After editing orbit.yaml, run ` + "`orbit validate`" + ` if you have a shell (exit code 1 lists the errors), then reload.
+- Check what depends on a service (overview) before stopping or restarting it.
+
+The stack belongs to the user:
+- Do not stop or restart services you were not asked to touch, and leave running what you started unless the user
+  asks you to stop it.
+- Do not edit orbit.yaml to work around a failing service without saying so: report what the logs show.
+- With the orbit CLI, do not pass --profile / --no-profiles (the selection is remembered and changes what the
+  user's TUI runs), do not run ` + "`orbit down`" + `, and do not install, upgrade, enable or remove plugins.`
 
 // mcpLogLimit is how many characters of logs or task output a tool returns at most: the end is kept.
 const mcpLogLimit = 60_000
@@ -88,7 +99,7 @@ func newMCPServer(opts config.LoadOptions) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "stop",
 		Title:       "Stop services",
-		Description: "Stop services or groups, and the services that depend on them. With none, stop everything.",
+		Description: "Stop services or groups, and the services that depend on them. With none, stop everything: only when the user asks for it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, s.stop)
 	mcp.AddTool(server, &mcp.Tool{

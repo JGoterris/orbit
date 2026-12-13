@@ -159,7 +159,8 @@ func TestMCPListsItsTools(t *testing.T) {
 			t.Errorf("%s: read-only = %v", name, ro)
 		}
 	}
-	if init := cs.InitializeResult(); init.ServerInfo.Name != "orbit" || !strings.Contains(init.Instructions, "overview") {
+	if init := cs.InitializeResult(); init.ServerInfo.Name != "orbit" || !strings.Contains(init.Instructions, "overview") ||
+		!strings.Contains(init.Instructions, "Do not stop or restart services you were not asked to touch") {
 		t.Fatalf("initialize = %+v", init)
 	}
 }

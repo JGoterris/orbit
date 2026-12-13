@@ -6,27 +6,40 @@ description: Start, stop, restart and inspect the local services of a project ru
 # orbit
 
 orbit supervises a project's local services (processes, Docker containers, `docker compose` services) declared
-in `orbit.yaml`, respecting their dependencies. Drive it through its CLI from the project folder (or any folder
-below it). The services run in a background daemon that the user's orbit TUI shares: whatever you do shows up
-there, and the user may be watching.
+in `orbit.yaml`, respecting their dependencies. The services run in a background daemon that the user's orbit TUI
+shares: whatever you do shows up there, and the user may be watching.
 
 Check that it applies: an `orbit.yaml` exists in the working directory or a parent, and `orbit --version` works.
-If you have orbit's MCP tools (`overview`, `status`, `logs`, `start`, `stop`, `restart`, `run_task`, `reload`), use
-them instead of these commands: they do the same and never block. The rules under "Be a good guest" still apply.
-This skill needs orbit 1.4 or later; on an older one, use `orbit daemon` as a background command instead of
-`orbit up -d`, and drop `--json` from `orbit logs`.
 
-## Never block
+## With orbit's MCP tools
+
+If you have the tools `overview`, `status`, `logs`, `start`, `stop`, `restart`, `run_task` and `reload` (the
+`orbit mcp` server), use them: they never block, and their descriptions say what each does. Skip the CLI
+workflow below; reach for the CLI only for what the tools do not cover:
+
+- `orbit validate` after editing `orbit.yaml` (exit code 1 lists the errors), before `reload`.
+- `orbit console <service> -- <command>`: run a command in a service's cwd and env, or inside its container.
+- `orbit env <service>`: its environment variables, secrets masked (never `--reveal` unless the user asks).
+- `orbit graph`: the dependency graph; `orbit <plugin> …`: the commands plugins add.
+
+The rules under "Be a good guest" apply all the same.
+
+## Without them: the CLI
+
+Run it from the project folder (or any folder below it); `-p <name|path>` acts on another project from anywhere.
+This needs orbit 1.4 or later; on an older one, use `orbit daemon` as a background command instead of
+`orbit up -d`, and drop `--json` from `orbit logs`.
 
 These never return. Do not run them as foreground commands:
 
 - `orbit` / `orbit <dir>` / `orbit open`: the interactive TUI.
 - `orbit up` without `-d`: streams logs until ctrl+c.
 - `orbit logs -f`: follows forever. Use `-n` instead, or a timeout (`timeout 10 orbit logs api -f --json`).
+- `orbit mcp`: the MCP server, for an agent's configuration.
 
-## Workflow
+Workflow:
 
-1. **Look first**: `orbit status --json` (from another folder: `orbit status -p <name|path> --json`; `-p` works with every command that talks to a project). `"running": false` with exit code 1 just means nothing is running yet.
+1. **Look first**: `orbit status --json`. `"running": false` with exit code 1 just means nothing is running yet.
    Each service has a `status`: `stopped`, `waiting` (on dependencies, see `waitingOn`), `starting`, `running`,
    `healthy`, `unhealthy`, `stopping`, `exited`, `crashed` or `failed`, plus `error`, `health`, `restarts` and
    `exitCode` when they apply.
@@ -44,18 +57,19 @@ These never return. Do not run them as foreground commands:
 6. **Tasks** (migrations, seeds, tests the project declares): `orbit run` lists them,
    `orbit run <task> -- <args>` runs one in the foreground and returns its exit code.
 
-`orbit ls` lists services, groups, tasks and profiles; `orbit graph` prints the dependency graph. Check the
-dependents before stopping or restarting a service others depend on.
+`orbit ls` lists services, groups, tasks and profiles; `orbit graph` prints the dependency graph.
 
 ## Be a good guest
 
-- The stack belongs to the user. Do not `orbit down`, `orbit ctl stop` or restart services you were not asked to
-  touch, and leave running what you started unless the user asks you to stop it.
+- The stack belongs to the user. Do not stop (`stop`, `orbit ctl stop`, `orbit down`) or restart services you were
+  not asked to touch, and leave running what you started unless the user asks you to stop it. Check the
+  dependents before stopping or restarting a service others depend on.
 - Do not pass `--profile` / `--no-profiles` unless asked: the selection is remembered for the project and changes
   what the user's TUI runs too.
 - Plugins run code with the user's permissions: do not install, upgrade, enable or remove one. `orbit plugin ls`
   shows what is installed; a plugin may add commands (`orbit <plugin> …`) and service types to `orbit.yaml`: use
   them when the user's task calls for it, as any other command.
 - Do not edit `orbit.yaml` to work around a failing service without saying so; report what the logs show.
+- Do not run `orbit mcp install` unless the user asks: it changes the agent's own configuration.
 
 For every command and flag, and the JSON shapes, see [references/cli.md](references/cli.md).

@@ -10,7 +10,8 @@ There are two ways to give an agent orbit, and nothing sets up either for you:
 - **The MCP server** (`orbit mcp`): orbit's own tools in the agent, with nothing for it to learn. The simplest
   choice for an agent that speaks [MCP](https://modelcontextprotocol.io), which most do.
 - **The [Agent Skill](https://github.com/JGoterris/orbit/tree/main/skills/orbit)**: it teaches the agent to use the
-  CLI without blocking on commands that never return (`orbit up`, `orbit logs -f`, the TUI).
+  CLI without blocking on commands that never return (`orbit up`, `orbit logs -f`, the TUI). For agents without
+  MCP, or alongside the server for what its tools do not cover.
 
 ## The MCP server
 
@@ -48,9 +49,16 @@ Every tool takes an optional `project` (a name or a path, as `-p`) to act on ano
 `overview`, `status` and `logs` only read; the client can let the agent use them without asking you each time.
 A task runs without a terminal: what would prompt for input fails instead of waiting.
 
-## Install the skill
+The server also tells the agent the same rules as the skill: the stack is yours, so it does not stop or restart
+what it was not asked to touch, and it does not change your profiles or plugins.
 
-## Install the skill
+## The skill
+
+The skill is for agents without MCP, and goes well with the server too: an agent that has orbit's tools uses them,
+and the skill adds the commands they do not cover (`orbit validate`, `orbit console <svc> -- cmd`, `orbit env`,
+`orbit graph`).
+
+### Install the skill
 
 With the [`skills`](https://skills.sh) CLI, for any supported agent:
 
@@ -70,7 +78,7 @@ As a Claude Code plugin:
 Or copy [`skills/orbit`](https://github.com/JGoterris/orbit/tree/main/skills/orbit) into your agent's skills folder
 (`~/.claude/skills/` for Claude Code).
 
-## The commands it relies on
+### The commands it relies on
 
 They are plain CLI commands, so they are just as handy in your own scripts:
 
