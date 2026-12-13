@@ -282,7 +282,11 @@ func (m *Model) renderDetail(name string, w, h int, focused, expanded bool, rows
 
 	l = newLine(p.Panel)
 	if svc.Port != 0 {
-		field(l, "port", fmt.Sprintf(":%d", svc.Port), p.Cyan)
+		port := fmt.Sprintf(":%d", svc.Port)
+		if svc.AutoPort {
+			port += " (auto)"
+		}
+		field(l, "port", port, p.Cyan)
 	}
 	hv := svc.Health.Describe()
 	if st.Health != "" {

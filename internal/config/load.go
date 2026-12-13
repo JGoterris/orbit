@@ -670,8 +670,6 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		layers.lay(readYAMLDoc(local), filepath.Base(local))
 	}
 	doc := Interpolate(layers.doc, vars).(*Map)
-	globalEnv := asEnv(doc.Get("env"), "env")
-	globalEnvFiles := parseEnvFileRefs(doc.Get("env_file"), "env_file", root)
 
 	// compose: <file> | [files] | false. When omitted, a compose file next to orbit.yaml is imported.
 	var composeFiles []string
@@ -714,6 +712,13 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 
 	c := &OrbitConfig{Root: root, File: file, LocalFile: local, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{},
 		Profiles: orEmpty(active), AvailableProfiles: declared.info}
+	c.Name, _ = asString(doc.Get("name"), "name")
+	if c.Name == "" {
+		c.Name = defaultProjectName(root)
+	}
+	autoPorts := portRefs(doc, imported, importedOrder, root, c.Name, opts.check)
+	globalEnv := asEnv(doc.Get("env"), "env")
+	globalEnvFiles := parseEnvFileRefs(doc.Get("env_file"), "env_file", root)
 	rawServices := asRecord(doc.Get("services"), "services")
 	for _, name := range importedOrder {
 		if !rawServices.Has(name) && layers.removed[name] == "" {
@@ -731,7 +736,14 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 			if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
 				fail(fmt.Sprintf("invalid service name %s", jsonOf(name)), "services")
 			}
-			c.Services[name] = parseService(name, rawServices.Get(name), root, imported[name], composeFirst)
+			svc := parseService(name, rawServices.Get(name), root, imported[name], composeFirst)
+			if autoPorts[name] {
+				if svc.Type == TypeCompose || svc.Type == TypeExternal {
+					fail(fmt.Sprintf("`port: auto` needs a service orbit runs itself (a %s service publishes the ports it was given)", svc.Type), "services."+name+".port")
+				}
+				svc.AutoPort = true
+			}
+			c.Services[name] = svc
 		})
 		if !parsed {
 			// placeholder, so references to it don't fail too
@@ -803,10 +815,6 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		})
 	}
 
-	c.Name, _ = asString(doc.Get("name"), "name")
-	if c.Name == "" {
-		c.Name = defaultProjectName(root)
-	}
 	validateGraph(c, layers.removed, opts.check)
 	return c, nil
 }

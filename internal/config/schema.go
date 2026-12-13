@@ -97,8 +97,10 @@ type ServiceConfig struct {
 	EnvFiles  []EnvFileRef `json:"envFiles"`
 	DependsOn []string     `json:"dependsOn"`
 	// Port is the main host port, used for the port-in-use check, default health and "open"
-	Port int    `json:"port,omitempty"`
-	URL  string `json:"url,omitempty"`
+	Port int `json:"port,omitempty"`
+	// AutoPort: Port was chosen by orbit (`port: auto`) and is remembered for the project
+	AutoPort bool   `json:"autoPort,omitempty"`
+	URL      string `json:"url,omitempty"`
 	// Health is nil when there is no health check
 	Health *HealthCheck `json:"health,omitempty"`
 	// ReadyWhen: the service is not ready until its output matches (and Health, if any, passes)

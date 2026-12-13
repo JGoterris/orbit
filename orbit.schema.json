@@ -218,7 +218,10 @@
             "env_file": { "$ref": "#/definitions/envFile", "description": ".env files read every time the service starts." },
             "depends_on": { "$ref": "#/definitions/stringList", "description": "Services that must be ready before this one starts." },
             "dependsOn": { "$ref": "#/definitions/stringList", "description": "Alias of `depends_on`." },
-            "port": { "$ref": "#/definitions/number", "description": "Main host port: occupied-port check, default TCP health, and the `o` key." },
+            "port": {
+              "description": "Main host port: occupied-port check, default TCP health, and the `o` key. `auto`: orbit picks a free one and remembers it. Other services refer to it as ${services.<name>.port}.",
+              "anyOf": [{ "type": "number" }, { "const": "auto" }, { "type": "string" }]
+            },
             "url": { "type": "string", "description": "What the `o` key opens." },
             "health": { "$ref": "#/definitions/health" },
             "ready_when": { "$ref": "#/definitions/readyWhen" },

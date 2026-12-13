@@ -19,7 +19,7 @@ services:
     env_file:                   # path, list of paths, or { path, required: false } if optional
       - ./api/.env
       - { path: ./api/.env.local, required: false }
-    port: 3000                  # checks for occupied port, TCP health by default, `o` key
+    port: 3000                  # checks for occupied port, TCP health by default, `o` key (`auto`: orbit picks one)
     depends_on: [postgres, redis]
     health: { http: "http://localhost:3000/health", interval: 2s, timeout: 2s }
     ready_when: { log: "Listening on" }   # not ready until a stdout/stderr line matches ("/regex/i" also works)
@@ -258,6 +258,51 @@ in the configuration, just like in docker compose. It is not injected into the s
 put it in `env_file`. The forms are compose's: `${VAR}`, `${VAR:-default}` (unset or empty) / `${VAR-default}`
 (unset), `${VAR:?message}` / `${VAR?message}` (loading fails with the message, e.g. for a token that must be set)
 and `${VAR:+alt}` / `${VAR+alt}` (`alt` when it is set). `$$` is left alone, so a shell `$$` in a `cmd` still works.
+
+## Automatic ports and references between services
+
+`port: auto` lets orbit choose a free port (between 10000 and 19999) for a service it runs (`process`, `docker` or a
+plugin's type). The choice is remembered per project in its state dir (`ports.json`), so the service keeps its port
+from one run to the next, and the TUI, the daemon and the CLI all see the same one. The detail of the service shows
+`:14873 (auto)`.
+
+Any string of `orbit.yaml` can refer to another service with `${services.<name>.port}` or `${services.<name>.url}`:
+commands, env vars, health checks, `ports`, `url`, tasks… They work with fixed ports too, so a port is written once.
+
+```yaml
+services:
+  postgres:
+    image: postgres:16
+    port: auto
+    ports: ["${services.postgres.port}:5432"]   # publish the chosen port
+  api:
+    cmd: bun run dev
+    port: auto
+    env:
+      PORT: ${services.api.port}                 # tell the service which port to listen on
+      DATABASE_URL: postgres://localhost:${services.postgres.port}/app
+    depends_on: [postgres]
+  web:
+    cmd: vite --port ${services.web.port} --strictPort
+    port: auto
+    env: { VITE_API_URL: "${services.api.url}" }
+
+tasks:
+  migrate:
+    cmd: npm run migrate
+    env: { DATABASE_URL: "postgres://localhost:${services.postgres.port}/app" }
+```
+
+- `.port` is the service's `port:` (or the host port of its first `ports` mapping, or the one in the compose file).
+- `.url` is its `url:` when it has one, `http://localhost:<port>` otherwise. A `url:` may refer to ports, its own
+  included, but not to another service's `url`.
+- orbit only tells the service its port through what you write: pass it on in `env` or `cmd`, as above. Otherwise
+  the service listens on its usual port and the default TCP health check on the chosen one never passes.
+- References are resolved after profiles and `orbit.local.yaml` are applied, so a profile can add the service
+  another one refers to. A reference to a service that does not exist (or has no port) is an error, as `orbit validate` shows.
+- Not available on `compose` and `external` services: their ports are set elsewhere. You can still refer to them.
+- If something else takes a remembered port, the service fails to start with `port … is already in use`; remove its
+  line from `ports.json` (the error says where) and reload (`U`, or `orbit ctl reload`) to get a new one.
 
 ## Healthchecks
 

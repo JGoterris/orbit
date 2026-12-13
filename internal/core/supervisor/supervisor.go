@@ -723,6 +723,9 @@ func (s *Supervisor) Start(name string) bool {
 		if who := platform.WhoListens(svc.Port); who != "" {
 			msg += " by " + who
 		}
+		if svc.AutoPort {
+			msg += fmt.Sprintf(" (chosen by `port: auto`: remove %q from %s and reload to pick another)", name, filepath.Join(s.stateDir, "ports.json"))
+		}
 		s.fail(name, msg, true)
 		return false
 	}
