@@ -43,7 +43,12 @@ func TestConsoleRunsACommandInTheServiceEnv(t *testing.T) {
 		t.Fatalf("exit code = %d, want 3", code)
 	}
 	b, _ := os.ReadFile(out)
-	if want := cfg.Root + " s3cret 4000 api\n"; string(b) != want {
-		t.Fatalf("output = %q, want %q", b, want)
+	// the shell may print the cwd with its symlinks resolved (/var → /private/var on macOS)
+	root, err := filepath.EvalSymlinks(cfg.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, wantResolved := cfg.Root+" s3cret 4000 api\n", root+" s3cret 4000 api\n"; string(b) != want && string(b) != wantResolved {
+		t.Fatalf("output = %q, want %q", b, wantResolved)
 	}
 }
