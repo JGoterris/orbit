@@ -223,6 +223,21 @@ func run(args []string) int {
 			return cli.RunTask(cfg, name, inv.Args)
 		}
 		return 1
+	case "console":
+		if cfg, ok := loadClient(); ok {
+			return cli.RunConsole(cfg, inv.Rest[0], inv.Args)
+		}
+		return 1
+	case "env":
+		if cfg, ok := loadClient(); ok {
+			return cli.RunEnv(cfg, inv.Rest[0], inv.Options.Reveal, inv.Options.JSON)
+		}
+		return 1
+	case "browse":
+		if cfg, ok := loadClient(); ok {
+			return cli.RunBrowse(cfg, inv.Rest[0])
+		}
+		return 1
 	case "up":
 		if cfg, ok := loadAndRemember(); ok {
 			return cli.RunUp(cfg, inv.Rest, inv.Options.Detach)

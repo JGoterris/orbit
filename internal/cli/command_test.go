@@ -137,6 +137,37 @@ func TestParseRunKeepsArgsForTheTask(t *testing.T) {
 	}
 }
 
+func TestParseServiceCommands(t *testing.T) {
+	inv, err := Parse([]string{"console", "db", "--", "psql", "-c", "select 1"})
+	if err != nil || inv.Sub != "console" || !reflect.DeepEqual(inv.Rest, []string{"db"}) || !reflect.DeepEqual(inv.Args, []string{"psql", "-c", "select 1"}) {
+		t.Fatalf("console: %+v, %v", inv, err)
+	}
+	inv, err = Parse([]string{"env", "api", "--reveal", "--json", "-p", "demo"})
+	if err != nil || inv.Sub != "env" || !inv.Options.Reveal || !inv.Options.JSON || inv.Options.Project != "demo" {
+		t.Fatalf("env: %+v, %v", inv, err)
+	}
+	inv, err = Parse([]string{"browse", "web"})
+	if err != nil || inv.Sub != "browse" || !reflect.DeepEqual(inv.Rest, []string{"web"}) {
+		t.Fatalf("browse: %+v, %v", inv, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"console"}, "usage: orbit console"},
+		{[]string{"env"}, "usage: orbit env"},
+		{[]string{"browse"}, "usage: orbit browse"},
+		{[]string{"env", "a", "b"}, `unexpected argument "b"`},
+		{[]string{"status", "--reveal"}, "--reveal works with `orbit env`"},
+	} {
+		_, err := Parse(tc.args)
+		var ue *UsageError
+		if !errors.As(err, &ue) || !strings.Contains(ue.Msg, tc.want) {
+			t.Errorf("Parse(%v) error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
 func TestProfileFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

@@ -24,6 +24,8 @@ type Options struct {
 	Check    bool
 	Yes      bool
 	Purge    bool
+	// Reveal shows the secrets `orbit env` masks
+	Reveal bool
 	// Project is the running or remembered project a command acts on, by name or path (-p)
 	Project string
 	// All makes `down` act on every running orbit
@@ -55,6 +57,7 @@ var optSpecs = []optSpec{
 	{long: "since", takesValue: true, set: func(o *Options, v string) { o.Since = v }},
 	{long: "check", set: func(o *Options, _ string) { o.Check = true }},
 	{long: "purge", set: func(o *Options, _ string) { o.Purge = true }},
+	{long: "reveal", set: func(o *Options, _ string) { o.Reveal = true }},
 	{long: "yes", short: "y", set: func(o *Options, _ string) { o.Yes = true }},
 	{long: "project", short: "p", takesValue: true, set: func(o *Options, v string) { o.Project = v }},
 	{long: "all", set: func(o *Options, _ string) { o.All = true }},

@@ -208,3 +208,26 @@ func TestCloseExceptKeepsTheMatchingConsoles(t *testing.T) {
 		t.Fatal("the task must keep running")
 	}
 }
+
+// `orbit console` runs the program on its own terminal: without one docker must not ask for a TTY, and a command
+// given after `--` replaces the console / shell, with no shell in between.
+func TestResolveWithoutATerminalOrWithACommand(t *testing.T) {
+	d := svc(func(s *config.ServiceConfig) { s.Type = config.TypeDocker; s.Console = "psql" })
+	running := ServiceState{Status: "running", ContainerID: "abc"}
+	spec, err := Resolve(d, running, ResolveOptions{})
+	if want := []string{"docker", "exec", "-i", "abc", "sh", "-c", "psql"}; err != nil || !reflect.DeepEqual(spec.Argv, want) {
+		t.Fatalf("argv = %v, err = %v", spec.Argv, err)
+	}
+	spec, _ = Resolve(d, running, ResolveOptions{TTY: true, Argv: []string{"ls", "-la"}})
+	if want := []string{"docker", "exec", "-it", "abc", "ls", "-la"}; !reflect.DeepEqual(spec.Argv, want) {
+		t.Fatalf("argv = %v", spec.Argv)
+	}
+	p := svc(func(s *config.ServiceConfig) { s.Console = "psql" })
+	spec, _ = Resolve(p, ServiceState{}, ResolveOptions{Argv: []string{"echo", "a b"}})
+	if !reflect.DeepEqual(spec.Argv, []string{"echo", "a b"}) || spec.Cwd != "/tmp" || spec.Env["ORBIT_SERVICE"] != "db" {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if _, err := Resolve(d, ServiceState{Status: "stopped"}, ResolveOptions{Argv: []string{"ls"}}); err == nil {
+		t.Fatal("a stopped container has nothing to exec into")
+	}
+}

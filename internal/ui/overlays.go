@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -244,10 +243,6 @@ func (m *Model) renderHelp(W, H int) ([]string, int, int, int) {
 	return modalBox("Keys", w, h, content), w, x, y
 }
 
-var secretRe = regexp.MustCompile(`(?i)KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIAL|PRIVATE`)
-
-func isSecretKey(key string) bool { return secretRe.MatchString(key) }
-
 // envScrollTo moves the scroll (in screen rows) the least that shows every row of a variable.
 func envScrollTo(l envLayout, entry, scroll, page int) int {
 	first, last := -1, -1
@@ -342,7 +337,7 @@ func (m *Model) envLayoutFor(W int) (envLayout, []string) {
 	l.valW = max(8, w-4-l.keyW-l.srcW-2)
 	flat := strings.NewReplacer("\r\n", "\\n", "\n", "\\n", "\r", "\\r")
 	for i, e := range entries {
-		if !m.envReveal && isSecretKey(e.Key) {
+		if !m.envReveal && config.IsSecretKey(e.Key) {
 			l.rows = append(l.rows, envRow{key: e.Key, val: "••••••", src: e.Source, secret: true, entry: i})
 			continue
 		}

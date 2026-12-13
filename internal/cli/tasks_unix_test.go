@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -30,5 +31,19 @@ func TestRunTaskForwardsTerminationToTheTask(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the task was not stopped")
+	}
+}
+
+// `orbit console <svc> -- cmd` runs the command in the service's cwd and env, and its exit code is orbit's.
+func TestConsoleRunsACommandInTheServiceEnv(t *testing.T) {
+	cfg := envProject(t)
+	out := filepath.Join(t.TempDir(), "out")
+	code := RunConsole(cfg, "api", []string{"sh", "-c", `echo "$PWD $API_TOKEN $PORT $ORBIT_SERVICE" > "$0"; exit 3`, out})
+	if code != 3 {
+		t.Fatalf("exit code = %d, want 3", code)
+	}
+	b, _ := os.ReadFile(out)
+	if want := cfg.Root + " s3cret 4000 api\n"; string(b) != want {
+		t.Fatalf("output = %q, want %q", b, want)
 	}
 }

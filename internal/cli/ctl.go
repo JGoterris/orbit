@@ -219,8 +219,11 @@ func RunCtl(cfg *config.OrbitConfig, args []string, sendConfig bool) int {
 		}
 		return runReload(cfg, sendConfig)
 	}
+	if action == "watch" || action == "clear" {
+		return runCtlService(cfg, action, names)
+	}
 	if action == "" || !slices.Contains(ctlActions, action) {
-		errorln(fmt.Sprintf("usage: orbit ctl <%s|reload> [service or group…]", strings.Join(ctlActions, "|")))
+		errorln(fmt.Sprintf("usage: orbit ctl <%s|watch|clear|reload> [service or group…]", strings.Join(ctlActions, "|")))
 		return 1
 	}
 	if len(names) == 0 && action != "start" && action != "stop" {
@@ -290,6 +293,68 @@ func RunCtl(cfg *config.OrbitConfig, args []string, sendConfig bool) int {
 	}
 	fmt.Println(red(fmt.Sprintf("%s: %s did not become ready (see `orbit logs`)", action, label)))
 	return 1
+}
+
+// runCtlService is `orbit ctl watch <svc…>` (pause / resume the file watching, `W` in the TUI) and `orbit ctl clear
+// [svc…]` (clear the logs, all of them with no names, `c`): they only make sense in an orbit that runs.
+func runCtlService(cfg *config.OrbitConfig, action string, names []string) int {
+	if action == "watch" && len(names) == 0 {
+		errorln("watch needs at least one service or group")
+		return 1
+	}
+	client := connectIPC(cfg)
+	if client == nil {
+		errorln(notRunning)
+		return 1
+	}
+	defer client.Close()
+	known := cfg
+	var hello ipc.Hello
+	if client.Call(ipc.MethodHello, nil, &hello) == nil && hello.Config != nil {
+		known = hello.Config
+	}
+	if n, bad := unknownTargets(known, names); bad {
+		errorln(fmt.Sprintf("unknown service or group %q", n))
+		return 1
+	}
+	if action == "clear" && len(names) == 0 {
+		if err := client.Call(ipc.MethodClearLogs, nil, nil); err != nil {
+			errorln(err.Error())
+			return 1
+		}
+		fmt.Println(green("logs cleared: all services"))
+		return 0
+	}
+	code := 0
+	for _, name := range expand(known, names) {
+		if action == "clear" {
+			if err := client.Call(ipc.MethodClearLogs, map[string]any{"service": name}, nil); err != nil {
+				errorln(fmt.Sprintf("%s: %v", name, err))
+				code = 1
+				continue
+			}
+			fmt.Println(green("logs cleared: " + name))
+			continue
+		}
+		var res struct {
+			Watch *string `json:"watch"`
+		}
+		if err := client.Call(ipc.MethodToggleWatch, map[string]any{"service": name}, &res); err != nil {
+			errorln(fmt.Sprintf("%s: %v", name, err))
+			code = 1
+			continue
+		}
+		switch {
+		case res.Watch == nil:
+			fmt.Println(yellow(name + " has no watch in orbit.yaml"))
+			code = 1
+		case *res.Watch == "paused":
+			fmt.Println(yellow("watch paused: " + name))
+		default:
+			fmt.Println(green("watch resumed: " + name))
+		}
+	}
+	return code
 }
 
 // upRunning is `orbit up` while orbit already runs the project: like `docker compose up` on a running stack, it

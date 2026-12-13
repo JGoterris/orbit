@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -77,6 +78,11 @@ func ReadEnvFiles(refs []EnvFileRef) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+var secretRe = regexp.MustCompile(`(?i)KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIAL|PRIVATE`)
+
+// IsSecretKey says whether a variable looks like it holds a secret, which is masked until asked for.
+func IsSecretKey(key string) bool { return secretRe.MatchString(key) }
 
 type EnvEntry struct {
 	Key   string

@@ -43,21 +43,27 @@ func RunTask(cfg *config.OrbitConfig, name string, args []string) int {
 		errorln(err.Error())
 		return 1
 	}
-	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
-	cmd.Dir = spec.Cwd
-	cmd.Env = proc.EnvList(spec.Env)
+	return runForeground(spec.Argv, spec.Cwd, spec.Env, spec.Verbatim, "task "+name)
+}
+
+// runForeground runs argv on this terminal, in the foreground, and returns its exit code: what `orbit run` and
+// `orbit console` do. label names it in the error when it cannot start.
+func runForeground(argv []string, cwd string, env map[string]string, verbatim bool, label string) int {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = cwd
+	cmd.Env = proc.EnvList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if spec.Verbatim {
-		platform.SetVerbatimArgs(cmd, spec.Argv)
+	if verbatim {
+		platform.SetVerbatimArgs(cmd, argv)
 	}
 	restoreTerminal := prepareTask(cmd)
 	defer restoreTerminal()
 	if err := cmd.Start(); err != nil {
-		errorln(fmt.Sprintf("task %s could not start: %v", name, err))
+		errorln(fmt.Sprintf("%s could not start: %v", label, err))
 		return 1
 	}
-	// orbit waits for the task instead of dying first. What reaches orbit alone (a kill, a closed terminal) is passed
-	// on to everything the task started, or it would be left running on its own.
+	// orbit waits for the program instead of dying first. What reaches orbit alone (a kill, a closed terminal) is
+	// passed on to everything the program started, or it would be left running on its own.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
@@ -68,7 +74,7 @@ func RunTask(cfg *config.OrbitConfig, name string, args []string) int {
 			}
 		}
 	}()
-	err = cmd.Wait()
+	err := cmd.Wait()
 	restoreTerminal()
 	var ee *exec.ExitError
 	switch {

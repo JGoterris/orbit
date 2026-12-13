@@ -17,7 +17,9 @@
   `health`, a TCP check to that port is used.
 - **Restart policy** `no | on-failure | always` with exponential backoff (1s → 30s).
 - **Embedded console**: `i` opens `psql`, `rails console` or a container shell in a floating
-  terminal (PTY + terminal emulator) without leaving orbit; it survives hiding the modal.
+  terminal (PTY + terminal emulator) without leaving orbit; it survives hiding the modal. From a shell,
+  `orbit console <svc>` opens the same console on the terminal itself, and `orbit console <svc> -- <cmd…>` runs
+  a one-off command in the service's env (or its container).
 - **Watch mode**: `watch:` globs restart a service when its files change (for stacks without
   hot-reload: Go, Rust, plain backends). Changes are debounced and rate-limited (`cooldown`), so
   editing never causes a restart storm; `W` pauses it. Never starts a service you stopped.

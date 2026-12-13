@@ -13,7 +13,14 @@ usage
   orbit status [--json]      show the state of the services of an orbit that is running
   orbit ctl <action> [svc…]  start|stop|restart|toggle services of a running orbit (no svc: start/stop all;
                              with nothing running, start, restart and toggle start the daemon first)
+  orbit ctl watch <svc…>     pause / resume the file watching of services of a running orbit
+  orbit ctl clear [svc…]     clear the logs of services of a running orbit (no svc: all of them)
   orbit ctl reload           apply the edits made to orbit.yaml to a running orbit (restarts only what changed)
+  orbit console <svc> [-- cmd…]
+                             interactive console of a service on this terminal: its console: command (or $SHELL) in
+                             its cwd and env, or a shell in its container; after -- a command runs there instead
+  orbit env <svc>            the environment variables of a service (secrets masked; --reveal, --json)
+  orbit browse <svc>         open the url (or http://localhost:<port>) of a service in the browser
   orbit run [task] [-- args] run a task of orbit.yaml (no task: list them); args go to the task
   orbit graph                print the dependency graph
   orbit ls                   list services
@@ -27,12 +34,14 @@ usage
 
 options
   -c, --config <file>        use a specific config file
-  -p, --project <name|path>  act on a running or remembered project from anywhere (up, down, status, ctl, logs, run, ls, graph)
+  -p, --project <name|path>  act on a running or remembered project from anywhere (up, down, status, ctl, logs, run, ls,
+                             graph, console, env, browse)
       --profile <names>      activate profiles of orbit.yaml (a,b or repeat the flag); it is remembered for the project
       --no-profiles          deactivate every profile (ORBIT_PROFILES and the saved selection are ignored too)
   -d, --detach               (up) start the services in an orbit daemon and return once they are ready
   -f, --follow               (logs) keep streaming new lines
-      --json                 (status, logs) machine-readable output (logs: one JSON object per line)
+      --json                 (status, logs, env) machine-readable output (logs: one JSON object per line)
+      --reveal               (env) show the values that look secret instead of masking them
   -n, --lines <n>            (logs) lines per service, default 200
       --grep <regex>         (logs) only lines matching the regex
       --since <dur>          (logs) docker/compose only, e.g. 10m, 2h

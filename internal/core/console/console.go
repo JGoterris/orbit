@@ -44,6 +44,19 @@ func Command(svc *config.ServiceConfig, st ServiceState) (Spec, error) {
 	if !ptySupported() {
 		return Spec{}, errors.New("the console needs a pseudo-terminal, which this platform does not offer")
 	}
+	return Resolve(svc, st, ResolveOptions{TTY: true})
+}
+
+// ResolveOptions tune Resolve for a caller that runs the program itself, as `orbit console` does on its own terminal.
+type ResolveOptions struct {
+	// TTY: the program gets a terminal, so `docker exec` asks for one (-t); without it docker would refuse to start
+	TTY bool
+	// Argv runs this instead of the `console:` command or the shell (no shell in between)
+	Argv []string
+}
+
+// Resolve is what the console of a service runs, without needing a pseudo-terminal: see Command.
+func Resolve(svc *config.ServiceConfig, st ServiceState, o ResolveOptions) (Spec, error) {
 	if svc.Type == config.TypeProcess || svc.Type == config.TypeExternal {
 		env, err := config.ReadEnvFiles(svc.EnvFiles)
 		if err != nil {
@@ -55,7 +68,10 @@ func Command(svc *config.ServiceConfig, st ServiceState) (Spec, error) {
 		env["ORBIT_SERVICE"] = svc.Name
 		shell := platform.UserShell()
 		spec := Spec{Argv: []string{shell}, Cwd: svc.Cwd, Env: env, Title: shell}
-		if svc.Console != "" {
+		switch {
+		case len(o.Argv) > 0:
+			spec.Argv, spec.Title = o.Argv, strings.Join(o.Argv, " ")
+		case svc.Console != "":
 			spec.Argv = platform.ShellArgv(svc.Console, svc.Shell, platform.IsWindows)
 			spec.Title = svc.Console
 		}
@@ -64,11 +80,19 @@ func Command(svc *config.ServiceConfig, st ServiceState) (Spec, error) {
 	if st.ContainerID == "" || !slices.Contains([]string{"running", "healthy", "unhealthy"}, st.Status) {
 		return Spec{}, fmt.Errorf("%s is not running", svc.Name)
 	}
+	flags := "-i"
+	if o.TTY {
+		flags = "-it"
+	}
+	if len(o.Argv) > 0 {
+		argv := append([]string{"docker", "exec", flags, st.ContainerID}, o.Argv...)
+		return Spec{Argv: argv, Env: map[string]string{}, Title: "docker exec " + strings.Join(o.Argv, " ")}, nil
+	}
 	cmd, title := containerShell, "docker exec shell"
 	if svc.Console != "" {
 		cmd, title = svc.Console, "docker exec "+svc.Console
 	}
-	return Spec{Argv: []string{"docker", "exec", "-it", st.ContainerID, "sh", "-c", cmd}, Env: map[string]string{}, Title: title}, nil
+	return Spec{Argv: []string{"docker", "exec", flags, st.ContainerID, "sh", "-c", cmd}, Env: map[string]string{}, Title: title}, nil
 }
 
 // ptyProcess is a program attached to a pseudo-terminal; one implementation per OS.

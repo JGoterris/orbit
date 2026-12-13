@@ -14,6 +14,11 @@ service name can also be a group name from `orbit.yaml`, which expands to its me
 | `orbit ctl restart <svc…>` | no | Restarts and waits until ready (of a group, only the members that are up; a service named alone starts if it was down). Starts the daemon when nothing runs. |
 | `orbit ctl toggle <svc…>` | no | Starts what is stopped, stops what is running. |
 | `orbit ctl stop [svc…]` | no | Stops services (all with no names). Exit code 1 when nothing runs. |
+| `orbit ctl watch <svc…>` | no | Pauses / resumes the file watching of services. |
+| `orbit ctl clear [svc…]` | no | Clears the logs of services (all with no names). |
+| `orbit env <svc> [--json]` | no | Environment variables of a service (`env_file` and `env:`), secrets masked. Never `--reveal` unless the user asks. |
+| `orbit console <svc> -- <cmd…>` | until it ends | Runs a command in the service's cwd and env, or inside its container (`docker exec`); its exit code is orbit's. Without `-- cmd` it opens an interactive shell: never from an agent. |
+| `orbit browse <svc>` | no | Opens the service's url in the browser. Only when the user asks. |
 | `orbit ctl reload` | no | Applies the edits to `orbit.yaml` to the running orbit; only changed services restart. |
 | `orbit down` | no | Stops everything and quits the daemon (and an open TUI). Only when the user asks. |
 | `orbit logs [svc…]` | no | Recent logs: `-n <lines>` per service (default 200), `--grep <regex>`, `--since <dur>` (Docker only), `--json`. |

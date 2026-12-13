@@ -15,8 +15,15 @@ orbit status [--json]          # state of the services of a running orbit (TUI o
 orbit ctl start|stop|restart|toggle [svc|group…]   # drives a running orbit from another terminal
                      # (restart of a group: only its members that are up; a service named alone starts if down)
                      # (with nothing running, start / restart / toggle start the daemon first)
+orbit ctl watch <svc|group…>   # pauses / resumes the file watching of services (`W` in the TUI)
+orbit ctl clear [svc|group…]   # clears their logs, all of them with no names (`c` in the TUI)
 orbit ctl reload     # applies the edits made to orbit.yaml to a running orbit
-orbit down -p <name|path>      # -p works with up, down, status, ctl, logs, run, ls and graph: a running or remembered
+orbit console <svc> [-- cmd…]  # the console of `i` on this terminal: the service's `console:` command (or $SHELL)
+                     # in its cwd and env, or a shell in its container (it must be running); after `--` a
+                     # command runs there instead, e.g. `orbit console db -- psql -c 'select 1'`, and its exit code is orbit's
+orbit env <svc> [--reveal] [--json]   # the environment variables of a service, as `e` shows them (secrets masked)
+orbit browse <svc>   # opens its `url` (or http://localhost:<port>) in the browser, as `o` does
+orbit down -p <name|path>      # -p works with up, down, status, ctl, logs, run, ls, graph, console, env and browse: a running or remembered
                      # project, from any folder (status / logs / ctl / down also work while its orbit.yaml is broken or gone)
 orbit down --all     # stops every running orbit and the leftovers of the remembered projects
 orbit graph          # prints the dependency graph
