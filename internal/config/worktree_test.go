@@ -178,10 +178,18 @@ services:
 }
 
 func TestWorktreesCopyMustStayInTheProject(t *testing.T) {
-	for _, p := range []string{"../secrets", "/etc/passwd", "a/../../b"} {
+	for _, p := range []string{"../secrets", "/etc/passwd", "a/../../b", `\server\share`, `C:\Windows`, "C:x", `..\up`, `a\..\..\b`} {
 		got := loadErr(t, map[string]string{"orbit.yaml": "worktrees: { copy: ['" + p + "'] }\nservices:\n  a: { cmd: a }"})
 		wantContains(t, got, "worktrees.copy[0]")
 		wantContains(t, got, "must be a path inside the project")
+	}
+}
+
+func TestIsolateVolumes(t *testing.T) {
+	got := isolateVolumes([]string{"pgdata:/data", "pgdata:/data:ro", `C:\work\init:/init`, "D:/work/x:/x", "/abs:/abs", "./rel:/rel", "anon"}, "wt")
+	want := []string{"pgdata-wt:/data", "pgdata-wt:/data:ro", `C:\work\init:/init`, "D:/work/x:/x", "/abs:/abs", "./rel:/rel", "anon"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %v\nwant %v", got, want)
 	}
 }
 

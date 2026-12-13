@@ -29,7 +29,17 @@ func (m *Model) notify(text, color string) tea.Cmd {
 		color = theme.Active().Text
 	}
 	m.toast = &toast{id: id, text: text, color: color}
-	return tea.Tick(3500*time.Millisecond, func(time.Time) tea.Msg { return toastExpireMsg{id} })
+	return tea.Tick(m.toastDuration(), func(time.Time) tea.Msg { return toastExpireMsg{id} })
+}
+
+// toastDuration is how long a toast stays. The splash covers the footer, so the time of a toast raised while it plays
+// (the notices of Init) only starts once it is gone; otherwise they would expire unseen.
+func (m *Model) toastDuration() time.Duration {
+	d := 3500 * time.Millisecond
+	if m.splash != nil {
+		d += max(0, splashHold+splashClose-time.Since(m.splash.start))
+	}
+	return d
 }
 
 func (m *Model) clearToast() { m.toast = nil }

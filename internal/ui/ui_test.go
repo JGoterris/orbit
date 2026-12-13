@@ -744,6 +744,24 @@ func TestSplashSkipsWithKeys(t *testing.T) {
 	}
 }
 
+func TestANoticeOutlivesTheSplash(t *testing.T) {
+	m, _ := newModel(t)
+	m.opts.Splash = true
+	m.opts.Notice = "copied .env from the main worktree (worktrees.copy)"
+	m.Init()
+	if m.toast == nil || m.toast.text != m.opts.Notice {
+		t.Fatalf("toast = %+v", m.toast)
+	}
+	// raised under the splash, it lasts until the splash is gone and then its usual time
+	if d := m.toastDuration(); d < splashHold+splashClose+3*time.Second {
+		t.Fatalf("a toast under the splash lasts %s", d)
+	}
+	m.splash = nil
+	if d := m.toastDuration(); d != 3500*time.Millisecond {
+		t.Fatalf("a toast without the splash lasts %s", d)
+	}
+}
+
 func TestSplashSkippedOnTinyTerminals(t *testing.T) {
 	m, _ := newModel(t)
 	m.opts.Splash = true

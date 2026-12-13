@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -129,7 +130,12 @@ func worktreeCopyPatterns(doc *Map) []string {
 	for i, p := range patterns {
 		path := fmt.Sprintf("worktrees.copy[%d]", i)
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(p, "./")))
-		if strings.TrimSpace(p) == "" || filepath.IsAbs(p) || clean == ".." || strings.HasPrefix(clean, "../") {
+		// rooted (/x, \x) and drive (C:x) paths are absolute enough on Windows, whatever filepath.IsAbs says there
+		rooted := strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || len(p) >= 2 && p[1] == ':'
+		// orbit.yaml is shared across systems: a backslash climbs out on Windows, so it does everywhere
+		slashed := slashpath.Clean(strings.ReplaceAll(p, `\`, "/"))
+		up := func(c string) bool { return c == ".." || strings.HasPrefix(c, "../") }
+		if strings.TrimSpace(p) == "" || filepath.IsAbs(p) || rooted || up(clean) || up(slashed) {
 			fail(fmt.Sprintf("%s must be a path inside the project", jsonOf(p)), path)
 		}
 		if !doublestar.ValidatePattern(clean) {
@@ -203,6 +209,11 @@ func namedVolume(source string) bool {
 func isolateVolumes(volumes []string, instance string) []string {
 	out := make([]string, len(volumes))
 	for i, v := range volumes {
+		// a Windows host path (C:\data:/data) holds a colon of its own: it is no named volume either way
+		if len(v) >= 3 && v[1] == ':' && (v[2] == '\\' || v[2] == '/') {
+			out[i] = v
+			continue
+		}
 		source, rest, found := strings.Cut(v, ":")
 		if found && namedVolume(source) {
 			v = source + "-" + instance + ":" + rest
