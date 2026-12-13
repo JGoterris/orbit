@@ -15,7 +15,11 @@ Each is distributed under its own license, reproduced in its repository.
 | github.com/bmatcuk/doublestar | MIT |
 | github.com/fsnotify/fsnotify | BSD-3-Clause |
 | gopkg.in/yaml.v3 | MIT and Apache-2.0 |
-| golang.org/x/sys, golang.org/x/sync, golang.org/x/text | BSD-3-Clause |
+| github.com/modelcontextprotocol/go-sdk | MIT and Apache-2.0 |
+| github.com/google/jsonschema-go | MIT |
+| github.com/segmentio/encoding, github.com/segmentio/asm | MIT |
+| github.com/yosida95/uritemplate | BSD-3-Clause |
+| golang.org/x/sys, golang.org/x/sync, golang.org/x/text, golang.org/x/oauth2, golang.org/x/time | BSD-3-Clause |
 
 ## Color themes
 
