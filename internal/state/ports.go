@@ -16,54 +16,86 @@ import (
 func init() { config.AutoPorts = AutoPorts }
 
 // AutoPorts is config.AutoPorts backed by <state dir>/ports.json: a service keeps the port it was given the first
-// time, whether or not it is free now (it may be the service itself that holds it).
+// time, whether or not it is free now (it may be the service itself that holds it; the supervisor moves it when it
+// finds someone else does, see ReassignPort).
 func AutoPorts(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error) {
-	dir := DirOf(root, project)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+	out := map[string]int{}
+	err := withPorts(DirOf(root, project), func(saved map[string]int) (bool, error) {
+		taken := map[int]bool{}
+		for p := range reserved {
+			taken[p] = true
+		}
+		for _, p := range saved {
+			taken[p] = true
+		}
+		changed := false
+		for _, name := range wanted {
+			if p, ok := saved[name]; ok && p > 0 && !reserved[p] {
+				out[name] = p
+				continue
+			}
+			// first time, or the project now uses that port for something else
+			p, err := pick(root, name, taken)
+			if err != nil {
+				return false, err
+			}
+			saved[name], taken[p], out[name], changed = p, true, p, true
+		}
+		return changed, nil
+	})
+	return out, err
+}
+
+// ReassignPort gives service a new `port: auto` port, other than the ones in avoid and the ones the project's other
+// services were given, and remembers it. The next load of the config hands it out.
+func ReassignPort(root, project, service string, avoid map[int]bool) (int, error) {
+	var port int
+	err := withPorts(DirOf(root, project), func(saved map[string]int) (bool, error) {
+		taken := map[int]bool{}
+		for p := range avoid {
+			taken[p] = true
+		}
+		for _, p := range saved {
+			taken[p] = true
+		}
+		p, err := pick(root, service, taken)
+		if err != nil {
+			return false, err
+		}
+		saved[service], port = p, p
+		return true, nil
+	})
+	return port, err
+}
+
+func pick(root, service string, taken map[int]bool) (int, error) {
+	if p := config.PickPort(root+"\x00"+service, taken); p != 0 {
+		return p, nil
 	}
-	// two orbits loading the same project for the first time must not pick different ports
+	return 0, fmt.Errorf("no free port between %d and %d", config.AutoPortMin, config.AutoPortMax)
+}
+
+// withPorts runs fn on the saved ports of the project in dir, holding a lock so that two orbits loading the same
+// project for the first time do not pick different ports; when fn reports a change, the ports are saved.
+func withPorts(dir string, fn func(saved map[string]int) (changed bool, err error)) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	lock, err := os.OpenFile(filepath.Join(dir, "ports.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer lock.Close()
 	if err := platform.LockFile(lock); err != nil {
-		return nil, err
+		return err
 	}
 	defer platform.UnlockFile(lock)
-
 	saved := ReadPorts(dir)
-	taken := map[int]bool{}
-	for p := range reserved {
-		taken[p] = true
+	changed, err := fn(saved)
+	if err != nil || !changed {
+		return err
 	}
-	for _, p := range saved {
-		taken[p] = true
-	}
-	out := map[string]int{}
-	changed := false
-	for _, name := range wanted {
-		if p, ok := saved[name]; ok && p > 0 && !reserved[p] {
-			out[name] = p
-			continue
-		}
-		// first time, or the project now uses that port for something else
-		p := config.PickPort(root+"\x00"+name, taken)
-		if p == 0 {
-			return nil, fmt.Errorf("no free port between %d and %d", config.AutoPortMin, config.AutoPortMax)
-		}
-		saved[name] = p
-		taken[p] = true
-		out[name] = p
-		changed = true
-	}
-	if changed {
-		if err := writePorts(dir, saved); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return writePorts(dir, saved)
 }
 
 // ReadPorts are the ports `port: auto` gave the services of the project in dir (service → port).

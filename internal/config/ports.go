@@ -80,12 +80,13 @@ func cloneSet(m map[int]bool) map[int]bool {
 	return out
 }
 
-var serviceRefRe = regexp.MustCompile(`\$\{services\.([^}]*)\}`)
+// serviceRefRe matches `${services.<name>.<attr>}` and `${self.<attr>}`.
+var serviceRefRe = regexp.MustCompile(`\$\{(?:services|self)\.[^}]*\}`)
 
 // serviceRefAttrs are what a reference can ask a service for.
 var serviceRefAttrs = []string{"port", "url"}
 
-// portRefs resolves `port: auto` and the `${services.<name>.<attr>}` references of doc, in place. imported are the
+// portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in place. imported are the
 // services read from compose files. It returns the services whose port was chosen automatically.
 func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, root, project string, check func(func()) bool) map[string]bool {
 	raw := asRecord(doc.Get("services"), "services")
@@ -178,7 +179,7 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 			return "http://localhost:" + portOf(svc, path)
 		}
 		return serviceRefRe.ReplaceAllStringFunc(u, func(ref string) string {
-			target, attr := splitRef(ref)
+			target, attr := splitRef(ref, svc, path)
 			if attr != "port" {
 				fail(fmt.Sprintf("the url of %q can only refer to ports, not to %s", svc, ref), path)
 			}
@@ -186,17 +187,18 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 		})
 	}
 
-	var resolve func(v any, path string) any
-	resolve = func(v any, path string) any {
+	// self is the service whose definition is being walked, "" outside of one
+	var resolve func(v any, path, self string) any
+	resolve = func(v any, path, self string) any {
 		switch x := v.(type) {
 		case string:
-			if !strings.Contains(x, "${services.") {
+			if !strings.Contains(x, "${services.") && !strings.Contains(x, "${self.") {
 				return x
 			}
 			out := x
 			check(func() {
 				out = serviceRefRe.ReplaceAllStringFunc(x, func(ref string) string {
-					svc, attr := splitRef(ref)
+					svc, attr := splitRef(ref, self, path)
 					switch attr {
 					case "port":
 						return portOf(svc, path)
@@ -214,7 +216,7 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 			return out
 		case []any:
 			for i, e := range x {
-				x[i] = resolve(e, fmt.Sprintf("%s[%d]", path, i))
+				x[i] = resolve(e, fmt.Sprintf("%s[%d]", path, i), self)
 			}
 		case *Map:
 			for _, k := range x.Keys() {
@@ -222,18 +224,28 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 				if path != "" {
 					at = path + "." + k
 				}
-				x.vals[k] = resolve(x.vals[k], at)
+				inner := self
+				if x == raw {
+					inner = k
+				}
+				x.vals[k] = resolve(x.vals[k], at, inner)
 			}
 		}
 		return v
 	}
-	resolve(doc, "")
+	resolve(doc, "", "")
 	return auto
 }
 
 // splitRef cuts `${services.web-app.port}` into the service and what is asked of it. Service names may hold dots, so
-// the attribute is what follows the last one.
-func splitRef(ref string) (svc, attr string) {
+// the attribute is what follows the last one. `${self.port}` is the service self, which is "" outside of a service.
+func splitRef(ref, self, path string) (svc, attr string) {
+	if inner, ok := strings.CutPrefix(ref, "${self."); ok {
+		if self == "" {
+			fail(ref+" only works inside a service: use ${services.<name>."+strings.TrimSuffix(inner, "}")+"}", path)
+		}
+		return self, strings.TrimSuffix(inner, "}")
+	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(ref, "${services."), "}")
 	i := strings.LastIndex(inner, ".")
 	if i == -1 {

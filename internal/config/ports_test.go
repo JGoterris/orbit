@@ -171,3 +171,45 @@ func TestPickPortSkipsBusyAndAvoided(t *testing.T) {
 		t.Fatalf("third = %d (first %d, second %d)", third, first, second)
 	}
 }
+
+func TestSelfReferences(t *testing.T) {
+	fixedPorts(t)
+	c := mustLoad(t, map[string]string{"orbit.yaml": `
+services:
+  db:
+    image: postgres:16
+    port: auto
+    ports: ["${self.port}:5432"]
+  web:
+    cmd: vite --port ${self.port}
+    port: auto
+    url: http://localhost:${self.port}/app
+    env: { PORT: "${self.port}", SELF: "${self.url}", DB: "${services.db.port}" }
+    health: http://localhost:${self.port}/health
+`})
+	web := c.Services["web"]
+	for _, tc := range []struct{ got, want string }{
+		{c.Services["db"].Ports[0], "15000:5432"},
+		{web.Cmd, "vite --port 15001"},
+		{web.URL, "http://localhost:15001/app"},
+		{web.Env["PORT"], "15001"},
+		{web.Env["SELF"], "http://localhost:15001/app"},
+		{web.Env["DB"], "15000"},
+		{web.Health.Http, "http://localhost:15001/health"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+func TestSelfOutsideAServiceIsAnError(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"env: { A: '${self.port}' }\nservices:\n  api: { cmd: api, port: 1 }", "env.A: ${self.port} only works inside a service: use ${services.<name>.port}"},
+		{"services:\n  api: { cmd: api, port: 1 }\ntasks:\n  t: 'curl ${self.url}'", "tasks.t: ${self.url} only works inside a service"},
+		{"services:\n  api: { cmd: 'api ${self.port}' }", `service "api" has no port to refer to`},
+		{"services:\n  api: { cmd: api, port: 1, url: '${self.url}' }", `the url of "api" can only refer to ports`},
+	} {
+		wantContains(t, loadErr(t, map[string]string{"orbit.yaml": tc.yaml}), tc.want)
+	}
+}

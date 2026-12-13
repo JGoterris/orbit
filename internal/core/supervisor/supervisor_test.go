@@ -796,3 +796,56 @@ func TestAChangeOnDiskIsOfferedAsPendingAndReloadAppliesIt(t *testing.T) {
 		t.Fatalf("cmd = %q", s.Service("a").Cmd)
 	}
 }
+
+func TestABusyAutoPortMovesAndTheServicesThatReferToItFollow(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "orbit.yaml"), []byte(`name: moves
+services:
+  api: { cmd: "sleep 30", port: auto, health: false }
+  web: { cmd: "sleep 30", env: { API: "${services.api.url}" }, depends_on: [api] }
+  other: { cmd: "sleep 30", env: { API: "${services.api.port}" } }
+`), 0o644)
+	c, err := config.LoadConfig(config.LoadOptions{Dir: root, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := c.Services["api"].Port
+	s := New(c, Options{StateDir: state.Dir(c)})
+	t.Cleanup(func() { s.Dispose() })
+	s.Init()
+	if !s.Start("other") {
+		t.Fatal("other did not start")
+	}
+	otherPid := s.State("other").Pid
+
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", busy))
+	if err != nil {
+		t.Skip("cannot take the port:", err)
+	}
+	defer l.Close()
+	if !s.Start("web") {
+		t.Fatalf("web did not start: api %+v", s.State("api"))
+	}
+	moved := s.Service("api").Port
+	if moved == busy || moved == 0 || !s.Service("api").AutoPort {
+		t.Fatalf("api port = %d (busy %d)", moved, busy)
+	}
+	if got, want := s.Service("web").Env["API"], fmt.Sprintf("http://localhost:%d", moved); got != want {
+		t.Fatalf("web API = %q, want %q", got, want)
+	}
+	if !hasLine(s, "api", func(l logs.Line) bool { return strings.Contains(l.Text, fmt.Sprintf("moves it to %d", moved)) }) {
+		t.Fatal("the move is not in the log")
+	}
+	if p := state.ReadPorts(state.Dir(c))["api"]; p != moved {
+		t.Fatalf("ports.json has %d, want %d", p, moved)
+	}
+	// other refers to the port without depending on api: it restarts with the new value
+	eventually(t, "other restarted", 8*time.Second, func() bool {
+		st := s.State("other")
+		return st.Status == Running && st.Pid != otherPid
+	})
+	if got := s.Service("other").Env["API"]; got != fmt.Sprint(moved) {
+		t.Fatalf("other API = %q", got)
+	}
+}

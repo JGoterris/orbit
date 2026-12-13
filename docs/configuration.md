@@ -268,22 +268,23 @@ from one run to the next, and the TUI, the daemon and the CLI all see the same o
 
 Any string of `orbit.yaml` can refer to another service with `${services.<name>.port}` or `${services.<name>.url}`:
 commands, env vars, health checks, `ports`, `url`, tasks… They work with fixed ports too, so a port is written once.
+Inside a service, `${self.port}` and `${self.url}` are its own.
 
 ```yaml
 services:
   postgres:
     image: postgres:16
     port: auto
-    ports: ["${services.postgres.port}:5432"]   # publish the chosen port
+    ports: ["${self.port}:5432"]                 # publish the chosen port
   api:
     cmd: bun run dev
     port: auto
     env:
-      PORT: ${services.api.port}                 # tell the service which port to listen on
+      PORT: ${self.port}                         # tell the service which port to listen on
       DATABASE_URL: postgres://localhost:${services.postgres.port}/app
     depends_on: [postgres]
   web:
-    cmd: vite --port ${services.web.port} --strictPort
+    cmd: vite --port ${self.port} --strictPort
     port: auto
     env: { VITE_API_URL: "${services.api.url}" }
 
@@ -300,9 +301,12 @@ tasks:
   the service listens on its usual port and the default TCP health check on the chosen one never passes.
 - References are resolved after profiles and `orbit.local.yaml` are applied, so a profile can add the service
   another one refers to. A reference to a service that does not exist (or has no port) is an error, as `orbit validate` shows.
+- `${self.…}` only exists inside a service: in tasks and the global `env`, name the service.
 - Not available on `compose` and `external` services: their ports are set elsewhere. You can still refer to them.
-- If something else takes a remembered port, the service fails to start with `port … is already in use`; remove its
-  line from `ports.json` (the error says where) and reload (`U`, or `orbit ctl reload`) to get a new one.
+- If another program takes a remembered port, orbit moves the service to a free one when it starts it (after giving
+  a previous run of the service a moment to let go of it) and says so in its log. The new port is applied like an
+  edit of `orbit.yaml`: the running services that refer to it restart with the new value, and the ones waiting for it
+  start with it. While `orbit.yaml` has edits you have not applied (`U`), it does not move: apply or undo them first.
 
 ## Healthchecks
 

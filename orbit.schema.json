@@ -219,7 +219,7 @@
             "depends_on": { "$ref": "#/definitions/stringList", "description": "Services that must be ready before this one starts." },
             "dependsOn": { "$ref": "#/definitions/stringList", "description": "Alias of `depends_on`." },
             "port": {
-              "description": "Main host port: occupied-port check, default TCP health, and the `o` key. `auto`: orbit picks a free one and remembers it. Other services refer to it as ${services.<name>.port}.",
+              "description": "Main host port: occupied-port check, default TCP health, and the `o` key. `auto`: orbit picks a free one, remembers it and moves it if another program takes it. Other services refer to it as ${services.<name>.port}, the service itself as ${self.port}.",
               "anyOf": [{ "type": "number" }, { "const": "auto" }, { "type": "string" }]
             },
             "url": { "type": "string", "description": "What the `o` key opens." },

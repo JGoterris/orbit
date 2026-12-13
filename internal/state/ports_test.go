@@ -63,3 +63,23 @@ func TestLoadConfigUsesRememberedPorts(t *testing.T) {
 		t.Fatalf("PORT = %q, want %d", b.Env["PORT"], a.Port)
 	}
 }
+
+func TestReassignPortMovesOnlyThatService(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	first, err := AutoPorts(root, "demo", []string{"api", "web"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReassignPort(root, "demo", "api", map[int]bool{first["api"]: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == first["api"] || p == first["web"] {
+		t.Fatalf("new port %d, before %v", p, first)
+	}
+	again, _ := AutoPorts(root, "demo", []string{"api", "web"}, nil)
+	if again["api"] != p || again["web"] != first["web"] {
+		t.Fatalf("after the move = %v, want api %d and web %d", again, p, first["web"])
+	}
+}

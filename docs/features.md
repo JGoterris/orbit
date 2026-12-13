@@ -53,8 +53,9 @@
   on top of `orbit.yaml`, applied live (only what differs restarts) and remembered per project.
 - **`tasks:`** for what you run by hand (migrate, seed, test, lint): `orbit run <task> [-- args]` or the command
   palette, with the project's env and optional `depends_on` services started first. Not services: never started by `S`.
-- **Automatic ports and references**: `port: auto` picks a free port and remembers it; `${services.db.port}` and
-  `${services.api.url}` wire services together anywhere in `orbit.yaml`, so no port number is written twice. See
+- **Automatic ports and references**: `port: auto` picks a free port, remembers it and moves it if another program
+  takes it; `${services.db.port}`, `${services.api.url}` and `${self.port}` wire services together anywhere in
+  `orbit.yaml`, so no port number is written twice. See
   [configuration](configuration.md#automatic-ports-and-references-between-services).
 - Detects **occupied ports** before starting (and tells you which process is using them).
 - Kills **entire process trees** (its own process group): no orphaned

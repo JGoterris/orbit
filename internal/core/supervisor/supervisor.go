@@ -710,24 +710,40 @@ func (s *Supervisor) Start(name string) bool {
 		}
 	}
 
-	s.update(name, func(st *ServiceState) { st.Status, st.WaitingOn, st.Error, st.ExitCode = Starting, nil, "", nil })
+	// the config is read again now that the dependencies are up: one of them may have moved to another port (movePort)
+	// while this service waited, and a reload leaves waiting services alone
 	s.mu.Lock()
+	svc = s.cfg.Services[name]
+	if svc == nil || rt.gen != gen {
+		s.mu.Unlock()
+		return false
+	}
 	rt.healthFailures = 0
+	starting := s.apply(name, func(st *ServiceState) { st.Status, st.WaitingOn, st.Error, st.ExitCode = Starting, nil, "", nil })
 	s.mu.Unlock()
+	starting()
 
-	if svc.Port != 0 && svc.Type != config.TypeCompose && proc.IsPortOpen(svc.Port, "", 0) {
+	if svc.Port != 0 && svc.Type != config.TypeCompose && portInUse(svc) {
 		if !s.isGen(name, gen) {
 			return false
 		}
-		msg := fmt.Sprintf("port %d is already in use", svc.Port)
-		if who := platform.WhoListens(svc.Port); who != "" {
-			msg += " by " + who
-		}
+		busy, who := svc.Port, platform.WhoListens(svc.Port)
 		if svc.AutoPort {
-			msg += fmt.Sprintf(" (chosen by `port: auto`: remove %q from %s and reload to pick another)", name, filepath.Join(s.stateDir, "ports.json"))
+			if moved := s.movePort(name, gen, busy, who); moved != nil {
+				svc = moved
+			}
 		}
-		s.fail(name, msg, true)
-		return false
+		if svc.Port == busy || proc.IsPortOpen(svc.Port, "", 0) {
+			if !s.isGen(name, gen) {
+				return false
+			}
+			msg := fmt.Sprintf("port %d is already in use", svc.Port)
+			if who := platform.WhoListens(svc.Port); who != "" {
+				msg += " by " + who
+			}
+			s.fail(name, msg, true)
+			return false
+		}
 	}
 
 	// env files are re-read on every start, so editing a .env only needs a restart
@@ -834,6 +850,72 @@ func (s *Supervisor) Start(name string) bool {
 		s.flushWaiters(name, false)
 		return false
 	}
+}
+
+// portInUse is whether something listens on the port of svc. For a `port: auto` one, which orbit would move, it gives
+// the previous run of the service a moment to let go of it first: a restart must not change the port for nothing.
+func portInUse(svc *config.ServiceConfig) bool {
+	open := proc.IsPortOpen(svc.Port, "", 0)
+	for i := 0; open && svc.AutoPort && i < 8; i++ {
+		time.Sleep(250 * time.Millisecond)
+		open = proc.IsPortOpen(svc.Port, "", 0)
+	}
+	return open
+}
+
+// movePort gives the `port: auto` service name, whose port busy someone else took, a new port, and applies it to the
+// project like an edit of orbit.yaml: the running services that refer to it restart with the new value. It returns the
+// new config of the service, nil when it could not move it.
+func (s *Supervisor) movePort(name string, gen, busy int, who string) *config.ServiceConfig {
+	// moving the port reloads orbit.yaml, which would apply edits nobody confirmed yet
+	if s.Pending() != nil {
+		s.Log(name, fmt.Sprintf("⚠ port %d is in use, but orbit.yaml has changes waiting to be applied (U): apply or undo them, then start it again to get another port", busy))
+		return nil
+	}
+	prev := s.Config()
+	// the fixed ports of the project; AutoPorts already keeps the automatic ones apart
+	avoid := map[int]bool{busy: true}
+	for _, other := range prev.Services {
+		if other.Port != 0 && !other.AutoPort {
+			avoid[other.Port] = true
+		}
+	}
+	port, err := state.ReassignPort(prev.Root, prev.Name, name, avoid)
+	if err != nil {
+		s.Log(name, "⚠ could not pick another port: "+err.Error())
+		return nil
+	}
+	by := ""
+	if who != "" {
+		by = " by " + who
+	}
+	s.Log(name, fmt.Sprintf("⚠ port %d is in use%s — `port: auto` moves it to %d", busy, by, port))
+
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+	next, err := config.LoadConfig(config.LoadOptions{File: prev.File, Dir: prev.Root, AllowEmpty: true, Profiles: prev.Profiles, ProfilesSet: true})
+	if err != nil {
+		s.Log(name, "⚠ could not reload orbit.yaml with the new port: "+err.Error())
+		return nil
+	}
+	// this service and the ones still waiting have launched nothing yet: they read the new config when they do
+	skip := map[string]bool{name: true}
+	s.mu.Lock()
+	for n, st := range s.states {
+		if st.Status == Waiting {
+			skip[n] = true
+		}
+	}
+	s.mu.Unlock()
+	if _, err := s.applyConfig(next, skip); err != nil {
+		s.Log(name, "⚠ could not apply the new port: "+err.Error())
+		return nil
+	}
+	svc := s.Service(name)
+	if svc == nil || !s.isGen(name, gen) {
+		return nil
+	}
+	return svc
 }
 
 // checkExternal is Start for an external service: check it now. It returns true once it answers (false after
@@ -1703,10 +1785,12 @@ func (s *Supervisor) Reload(next *config.OrbitConfig) (config.ConfigDiff, error)
 	// one reload at a time: a second one diffs against the config the first one left
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
-	return s.applyConfig(next)
+	return s.applyConfig(next, nil)
 }
 
-func (s *Supervisor) applyConfig(given *config.OrbitConfig) (config.ConfigDiff, error) {
+// applyConfig is Reload without the lock. The services in skip are not restarted even if they changed: they pick the
+// new config up themselves (see movePort).
+func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool) (config.ConfigDiff, error) {
 	prev := s.Config()
 	loaded := given
 	if loaded == nil {
@@ -1734,7 +1818,7 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig) (config.ConfigDiff, 
 
 	var restart []string
 	for _, name := range diff.RestartNames() {
-		if s.IsUp(name) {
+		if s.IsUp(name) && !skip[name] {
 			restart = append(restart, name)
 		}
 	}
