@@ -165,3 +165,9 @@ func TestSeesFilesInNewDirectories(t *testing.T) {
 		t.Fatalf("triggers = %v", got)
 	}
 }
+
+func TestWatcherMissingRootWithNilOnErrorDoesNotPanic(t *testing.T) {
+	w := New(t.TempDir(), config.WatchConfig{Paths: []string{"does-not-exist/**"}, Debounce: 50}, Hooks{})
+	w.Start()
+	w.Close()
+}

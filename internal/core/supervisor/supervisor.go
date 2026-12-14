@@ -3,6 +3,7 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -126,8 +127,9 @@ type runtimeInfo struct {
 	readyMatch func(string) bool
 	// env is the environment the service was last started with (env files included), also given to its hooks
 	env map[string]string
-	// hookPid is the pre_start / post_start hook process running right now
-	hookPid int
+	// hookPid is the pre_start / post_stop hook process running right now; postStartPid tracks background post_start
+	hookPid      int
+	postStartPid int
 	// postStop is closed when the post_stop of the previous run is over: a new start waits for it
 	postStop chan struct{}
 }
@@ -185,7 +187,8 @@ type Supervisor struct {
 	disposed   bool
 	stateDir   string
 
-	reloadMu sync.Mutex
+	reloadMu  sync.Mutex
+	persistMu sync.Mutex
 
 	sampler    *metrics.ProcessSampler
 	resHistory *resources.History
@@ -562,6 +565,19 @@ func (s *Supervisor) Init() error {
 				return
 			}
 			rt.runner = r
+			// populate env on re-attach so post_stop hooks and health.cmd see env_file + env vars
+			if rt.env == nil {
+				env := map[string]string{}
+				if fromFiles, err := config.ReadEnvFiles(svc.EnvFiles); err == nil {
+					for k, v := range fromFiles {
+						env[k] = v
+					}
+				}
+				for k, v := range svc.Env {
+					env[k] = v
+				}
+				rt.env = env
+			}
 			// a container orbit did not start itself stays up when orbit quits; anything recorded in state.json is ours
 			rt.adopted = config.IsCoreType(svc.Type) && svc.Type != config.TypeProcess && !hasEntry
 			rt.logReady = true // it printed its line before we got here
@@ -637,15 +653,26 @@ func (s *Supervisor) Start(name string) bool {
 	}
 
 	s.mu.Lock()
+	if s.disposed {
+		s.mu.Unlock()
+		return false
+	}
 	st, rt := s.states[name], s.rt[name]
+	if st == nil || rt == nil {
+		s.mu.Unlock()
+		return false
+	}
 	if s.isReadyLocked(name, st.Status) {
 		s.mu.Unlock()
 		return true
 	}
 	switch st.Status {
-	case Waiting, Starting, Unhealthy:
+	case Waiting, Starting:
 		s.mu.Unlock()
 		return <-s.waitReadyChan(name)
+	case Unhealthy:
+		s.mu.Unlock()
+		return false
 	}
 	var stopDone chan struct{}
 	if st.Status == Stopping {
@@ -657,15 +684,27 @@ func (s *Supervisor) Start(name string) bool {
 	}
 
 	s.mu.Lock()
+	if s.disposed {
+		s.mu.Unlock()
+		return false
+	}
+	st, rt = s.states[name], s.rt[name]
+	if st == nil || rt == nil {
+		s.mu.Unlock()
+		return false
+	}
 	// claim the run (new gen + Waiting) atomically, so a concurrent Start waits for it instead of failing
 	if s.isReadyLocked(name, st.Status) {
 		s.mu.Unlock()
 		return true
 	}
 	switch st.Status {
-	case Waiting, Starting, Unhealthy:
+	case Waiting, Starting:
 		s.mu.Unlock()
 		return <-s.waitReadyChan(name)
+	case Unhealthy:
+		s.mu.Unlock()
+		return false
 	}
 	if rt.restartTimer != nil {
 		rt.restartTimer.Stop()
@@ -790,6 +829,10 @@ func (s *Supervisor) Start(name string) bool {
 
 	r := s.makeRunner(name, env)
 	s.mu.Lock()
+	if rt.gen != gen || s.disposed {
+		s.mu.Unlock()
+		return false
+	}
 	rt.runner = r
 	rt.logReady = svc.ReadyWhen == nil
 	rt.adopted = false
@@ -805,14 +848,23 @@ func (s *Supervisor) Start(name string) bool {
 		if rt.runner == r {
 			rt.runner = nil
 		}
-		current := rt.gen == gen
+		current := rt.gen == gen && !s.disposed
 		s.mu.Unlock()
 		if current {
 			s.fail(name, err.Error(), true)
 		}
 		return false
 	}
-	if !s.isGen(name, gen) {
+	s.mu.Lock()
+	superseded := rt.gen != gen || s.disposed
+	if superseded && rt.runner == r {
+		rt.runner = nil
+	}
+	s.mu.Unlock()
+	if superseded {
+		// Stop / Dispose / Reload ran while r.Start() was in flight: clean up immediately so nothing is orphaned.
+		_ = r.Stop(svc.StopTimeout)
+		r.Release()
 		return false
 	}
 
@@ -848,7 +900,9 @@ func (s *Supervisor) Start(name string) bool {
 			return s.IsReady(name)
 		}
 		msg := fmt.Sprintf("not ready after %ds", (svc.StartTimeout+500)/1000)
-		s.update(name, func(st *ServiceState) { st.Status, st.Error = Unhealthy, msg })
+		if !s.updateIfGen(name, gen, func(st *ServiceState) { st.Status, st.Error = Unhealthy, msg }) {
+			return false
+		}
 		s.Log(name, fmt.Sprintf("not ready after %ds (%s)", (svc.StartTimeout+500)/1000, health.DescribeReadiness(svc)))
 		s.flushWaiters(name, false)
 		return false
@@ -925,8 +979,15 @@ func (s *Supervisor) movePort(name string, gen, busy int, who string) *config.Se
 // `start_timeout`).
 func (s *Supervisor) checkExternal(name string) bool {
 	svc := s.Service(name)
+	if svc == nil {
+		return false
+	}
 	s.mu.Lock()
 	rt := s.rt[name]
+	if rt == nil || s.disposed {
+		s.mu.Unlock()
+		return false
+	}
 	needInit := rt.runner == nil
 	if needInit {
 		// not being monitored yet (Init did not run)
@@ -993,7 +1054,8 @@ func (s *Supervisor) Stop(name string, opts StopOptions) {
 		r := rt.runner
 		rt.runner = nil
 		s.mu.Unlock()
-		r.KillSync()
+		r.Release()
+		s.flushWaiters(name, false)
 		return
 	}
 	if rt.stopDone != nil {
@@ -1007,7 +1069,7 @@ func (s *Supervisor) Stop(name string, opts StopOptions) {
 		rt.restartTimer = nil
 	}
 	rt.gen++
-	hookPid := rt.hookPid
+	hookPid, postStartPid := rt.hookPid, rt.postStartPid
 	r := rt.runner
 	if r == nil || isTerminal(st.Status) {
 		rt.runner = nil
@@ -1019,6 +1081,9 @@ func (s *Supervisor) Stop(name string, opts StopOptions) {
 		s.mu.Unlock()
 		if hookPid != 0 {
 			platform.KillTree(hookPid, syscall.SIGKILL)
+		}
+		if postStartPid != 0 && postStartPid != hookPid {
+			platform.KillTree(postStartPid, syscall.SIGKILL)
 		}
 		if post != nil {
 			post()
@@ -1034,6 +1099,9 @@ func (s *Supervisor) Stop(name string, opts StopOptions) {
 	// a pre_start / post_start still running is cut short
 	if hookPid != 0 {
 		platform.KillTree(hookPid, syscall.SIGKILL)
+	}
+	if postStartPid != 0 && postStartPid != hookPid {
+		platform.KillTree(postStartPid, syscall.SIGKILL)
 	}
 	post()
 	s.Log(name, "stopping…")
@@ -1334,6 +1402,8 @@ func (s *Supervisor) onWatchTrigger(name string, files []string) {
 
 // persist writes what this session owns and has running, for a later session to re-attach to.
 func (s *Supervisor) persist() {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	type entry struct {
 		name   string
 		r      runner.Runner
@@ -1370,6 +1440,10 @@ func (s *Supervisor) runHook(name string, phase hooks.Phase, list []config.Hook,
 	s.mu.Lock()
 	svc := s.cfg.Services[name]
 	rt := s.rt[name]
+	if svc == nil || rt == nil {
+		s.mu.Unlock()
+		return hooks.Result{OK: true}
+	}
 	env := rt.env
 	s.mu.Unlock()
 	return hooks.Run(phase, list, hooks.Context{
@@ -1377,7 +1451,11 @@ func (s *Supervisor) runHook(name string, phase hooks.Phase, list []config.Hook,
 		Log: func(stream logs.Stream, text string) { s.Logs.Append(name, stream, text) },
 		Track: func(pid int) {
 			s.mu.Lock()
-			rt.hookPid = pid
+			if phase == hooks.PostStart {
+				rt.postStartPid = pid
+			} else {
+				rt.hookPid = pid
+			}
 			s.mu.Unlock()
 		},
 	})
@@ -1386,9 +1464,12 @@ func (s *Supervisor) runHook(name string, phase hooks.Phase, list []config.Hook,
 // runPostStart never blocks readiness: a failure is reported but the service stays up.
 func (s *Supervisor) runPostStart(name string, gen int) {
 	svc := s.Service(name)
+	if svc == nil || svc.Hooks == nil || len(svc.Hooks.PostStart) == 0 {
+		return
+	}
 	res := s.runHook(name, hooks.PostStart, svc.Hooks.PostStart, nil)
-	if !res.OK && s.isGen(name, gen) {
-		s.update(name, func(st *ServiceState) { st.Error = res.Error })
+	if !res.OK {
+		s.updateIfGen(name, gen, func(st *ServiceState) { st.Error = res.Error })
 	}
 }
 
@@ -1447,12 +1528,26 @@ func (s *Supervisor) onExit(name string, r runner.Runner, code *int, signal stri
 	if rt.healthTimer != nil {
 		rt.healthTimer.Stop()
 	}
+	postStartPid := rt.postStartPid
+	svc := s.cfg.Services[name]
+	var postStopDone chan struct{}
+	var postStopHooks []config.Hook
+	if svc != nil && svc.Hooks != nil && len(svc.Hooks.PostStop) > 0 {
+		postStopDone = make(chan struct{})
+		rt.postStop = postStopDone
+		postStopHooks = slices.Clone(svc.Hooks.PostStop)
+	}
 	s.mu.Unlock()
+	if postStartPid != 0 {
+		platform.KillTree(postStartPid, syscall.SIGKILL)
+	}
 	s.persist()
 
 	st := s.State(name)
-	svc := s.Service(name)
 	if svc == nil {
+		if postStopDone != nil {
+			close(postStopDone)
+		}
 		return
 	}
 	ok := code != nil && *code == 0
@@ -1484,24 +1579,28 @@ func (s *Supervisor) onExit(name string, r runner.Runner, code *int, signal stri
 	if !s.updateIfGen(name, gen, func(st *ServiceState) {
 		st.Status, st.ExitCode, st.Pid, st.StoppedAt, st.Resources, st.Error, st.Health = status, code, 0, time.Now().UnixMilli(), nil, errMsg, ""
 	}) {
+		if postStopDone != nil {
+			s.mu.Lock()
+			if rt.postStop == postStopDone {
+				rt.postStop = nil
+			}
+			s.mu.Unlock()
+			close(postStopDone)
+		}
 		return
 	}
 	s.flushWaiters(name, false)
 
 	// post_stop also runs when the service went down on its own; a restart waits for it (see Start)
-	if svc.Hooks != nil && len(svc.Hooks.PostStop) > 0 {
-		done := make(chan struct{})
-		s.mu.Lock()
-		rt.postStop = done
-		s.mu.Unlock()
+	if postStopDone != nil {
 		go func() {
-			s.runHook(name, hooks.PostStop, svc.Hooks.PostStop, code)
+			s.runHook(name, hooks.PostStop, postStopHooks, code)
 			s.mu.Lock()
-			if rt.postStop == done {
+			if rt.postStop == postStopDone {
 				rt.postStop = nil
 			}
 			s.mu.Unlock()
-			close(done)
+			close(postStopDone)
 		}()
 	}
 
@@ -1556,7 +1655,7 @@ func (s *Supervisor) onLogReady(name string) {
 	if svc.Health != nil {
 		s.scheduleHealth(name, gen, 0)
 	} else if status == Starting || status == Unhealthy {
-		s.update(name, func(st *ServiceState) { st.Status, st.Error = Running, "" })
+		s.updateIfGen(name, gen, func(st *ServiceState) { st.Status, st.Error = Running, "" })
 	}
 }
 
@@ -1564,7 +1663,7 @@ func (s *Supervisor) scheduleHealth(name string, gen int, delay time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	svc, rt := s.cfg.Services[name], s.rt[name]
-	if svc == nil || svc.Health == nil || rt == nil {
+	if s.disposed || svc == nil || svc.Health == nil || svc.Oneshot || rt == nil || rt.gen != gen {
 		return
 	}
 	if rt.healthTimer != nil {
@@ -1576,18 +1675,19 @@ func (s *Supervisor) scheduleHealth(name string, gen int, delay time.Duration) {
 func (s *Supervisor) healthTick(name string, gen int) {
 	s.mu.Lock()
 	svc, rt := s.cfg.Services[name], s.rt[name]
-	if svc == nil || rt == nil || rt.gen != gen || rt.runner == nil || svc.Health == nil {
+	if s.disposed || svc == nil || rt == nil || rt.gen != gen || rt.runner == nil || svc.Health == nil {
 		s.mu.Unlock()
 		return
 	}
 	r := rt.runner
+	env := rt.env
 	s.mu.Unlock()
 
-	res := health.Check(svc.Health, svc, r.ContainerID())
+	res := health.CheckContext(context.Background(), svc.Health, svc, env, r.ContainerID())
 
 	s.mu.Lock()
 	rt = s.rt[name]
-	if rt == nil || rt.gen != gen || rt.runner == nil {
+	if s.disposed || rt == nil || rt.gen != gen || rt.runner == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -1608,25 +1708,28 @@ func (s *Supervisor) healthTick(name string, gen int) {
 	case res.OK && !logReady:
 		// up, but still waiting for its log line
 		if st.Health != res.Detail {
-			s.update(name, func(st *ServiceState) { st.Health = res.Detail })
+			s.updateIfGen(name, gen, func(st *ServiceState) { st.Health = res.Detail })
 		}
 	case res.OK:
 		if st.Status != Healthy {
-			s.Log(name, fmt.Sprintf("healthy (%s: %s)", svc.Health.Describe(), res.Detail))
-			s.update(name, func(st *ServiceState) { st.Status, st.Health, st.Error = Healthy, res.Detail, "" })
+			if s.updateIfGen(name, gen, func(st *ServiceState) { st.Status, st.Health, st.Error = Healthy, res.Detail, "" }) {
+				s.Log(name, fmt.Sprintf("healthy (%s: %s)", svc.Health.Describe(), res.Detail))
+			}
 		} else if st.Health != res.Detail {
-			s.update(name, func(st *ServiceState) { st.Health = res.Detail })
+			s.updateIfGen(name, gen, func(st *ServiceState) { st.Health = res.Detail })
 		}
 	case svc.Type == config.TypeExternal && st.Status == Starting:
 		// nothing else will ever move an external service out of "starting"
-		s.Log(name, "unreachable: "+res.Detail)
-		s.update(name, func(st *ServiceState) { st.Status, st.Health = Unhealthy, res.Detail })
+		if s.updateIfGen(name, gen, func(st *ServiceState) { st.Status, st.Health = Unhealthy, res.Detail }) {
+			s.Log(name, "unreachable: "+res.Detail)
+		}
 	case st.Status == Healthy && failures >= 3:
 		// a service that was healthy needs a few consecutive failures to be marked unhealthy
-		s.Log(name, "health check failing: "+res.Detail)
-		s.update(name, func(st *ServiceState) { st.Status, st.Health = Unhealthy, res.Detail })
+		if s.updateIfGen(name, gen, func(st *ServiceState) { st.Status, st.Health = Unhealthy, res.Detail }) {
+			s.Log(name, "health check failing: "+res.Detail)
+		}
 	case st.Health != res.Detail:
-		s.update(name, func(st *ServiceState) { st.Health = res.Detail })
+		s.updateIfGen(name, gen, func(st *ServiceState) { st.Health = res.Detail })
 	}
 
 	// poll faster while starting
@@ -1777,9 +1880,10 @@ func appendCapped(list []float64, v float64) []float64 {
 // ---------------------------------------------------------------- config reload
 
 type configWatch struct {
-	stop  chan struct{}
-	timer *time.Timer
-	mu    sync.Mutex
+	stop   chan struct{}
+	timer  *time.Timer
+	closed bool
+	mu     sync.Mutex
 }
 
 // Reload applies a new config: it restarts the running services whose definition changed, stops the removed ones
@@ -1875,8 +1979,35 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 		}
 	}
 	for _, name := range diff.Removed {
+		if rt := s.rt[name]; rt != nil {
+			rt.gen++
+			if rt.healthTimer != nil {
+				rt.healthTimer.Stop()
+			}
+			if rt.restartTimer != nil {
+				rt.restartTimer.Stop()
+			}
+		}
 		delete(s.states, name)
 		delete(s.rt, name)
+		s.resHistory.Clear(name)
+	}
+	// If a service changed from external to a runnable type, Stop() above skipped it: reset its monitor state so StartMany starts it.
+	for _, name := range restart {
+		if oldSvc := prev.Services[name]; oldSvc != nil && oldSvc.Type == config.TypeExternal {
+			if rt := s.rt[name]; rt != nil {
+				rt.gen++
+				if rt.healthTimer != nil {
+					rt.healthTimer.Stop()
+					rt.healthTimer = nil
+				}
+				rt.runner = nil
+				rt.adopted = false
+			}
+			if st := s.states[name]; st != nil {
+				st.Status, st.Health, st.Adopted, st.Error = Stopped, "", false, ""
+			}
+		}
 	}
 	s.cfg = next
 	s.refreshGraphLocked()
@@ -1889,6 +2020,7 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 	}
 	var resched []reschedule
 	var clearWatch []string
+	var clearedHealth []string
 	for _, c := range diff.Changed {
 		rt := s.rt[c.Name]
 		svc := next.Services[c.Name]
@@ -1905,7 +2037,15 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 			}
 		}
 		if slices.Contains(c.Fields, "health") && s.isUpLocked(c.Name) && !c.Restart {
-			resched = append(resched, reschedule{c.Name, rt.gen})
+			if svc.Health == nil {
+				if rt.healthTimer != nil {
+					rt.healthTimer.Stop()
+					rt.healthTimer = nil
+				}
+				clearedHealth = append(clearedHealth, c.Name)
+			} else if !svc.Oneshot {
+				resched = append(resched, reschedule{c.Name, rt.gen})
+			}
 		}
 		if svc.Watch == nil {
 			clearWatch = append(clearWatch, c.Name)
@@ -1917,6 +2057,14 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 	}
 	for _, r := range resched {
 		s.scheduleHealth(r.name, r.gen, 0)
+	}
+	for _, name := range clearedHealth {
+		s.update(name, func(st *ServiceState) {
+			st.Health = ""
+			if st.Status == Healthy || st.Status == Unhealthy {
+				st.Status = Running
+			}
+		})
 	}
 	for _, name := range clearWatch {
 		s.update(name, func(st *ServiceState) { st.Watch = "" })
@@ -1930,7 +2078,7 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 
 	toStart := slices.Clone(restart)
 	for _, name := range diff.Added {
-		if next.Services[name].Autostart {
+		if svc := next.Services[name]; svc.Autostart || svc.Type == config.TypeExternal {
 			toStart = append(toStart, name)
 		}
 	}
@@ -1984,6 +2132,9 @@ func (s *Supervisor) watchConfigFiles() {
 	check := func() {
 		cw.mu.Lock()
 		defer cw.mu.Unlock()
+		if cw.closed {
+			return
+		}
 		if cw.timer != nil {
 			cw.timer.Stop()
 		}
@@ -2030,8 +2181,10 @@ func (s *Supervisor) closeConfigWatchers() {
 		return
 	}
 	cw.mu.Lock()
+	cw.closed = true
 	if cw.timer != nil {
 		cw.timer.Stop()
+		cw.timer = nil
 	}
 	cw.mu.Unlock()
 	close(cw.stop)
@@ -2063,6 +2216,10 @@ func (s *Supervisor) checkConfig() {
 	}
 	a, _ := json.Marshal(pending)
 	s.mu.Lock()
+	if s.disposed || s.cfg != cur {
+		s.mu.Unlock()
+		return
+	}
 	b, _ := json.Marshal(s.pending)
 	if string(a) == string(b) {
 		s.mu.Unlock()

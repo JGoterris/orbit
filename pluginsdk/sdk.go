@@ -211,6 +211,29 @@ func (p *Plugin) Serve(in io.Reader, out io.Writer) error {
 	stop := make(chan struct{})
 	var once sync.Once
 	var wg sync.WaitGroup
+	var dispatchMu sync.Mutex
+	stopping := false
+
+	// Deliver events sequentially in arrival order and isolate panics inside onEvent.
+	events := make(chan protocol.Event, 256)
+	eventsDone := make(chan struct{})
+	go func() {
+		defer close(eventsDone)
+		for ev := range events {
+			if p.onEvent == nil {
+				continue
+			}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						fmt.Fprintf(os.Stderr, "pluginsdk: onEvent panicked: %v\n", r)
+					}
+				}()
+				p.onEvent(ev)
+			}()
+		}
+	}()
+
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -219,17 +242,33 @@ func (p *Plugin) Serve(in io.Reader, out io.Writer) error {
 				if m.Method == protocol.NotifyEvent && p.onEvent != nil {
 					var ev protocol.Event
 					if json.Unmarshal(m.Params, &ev) == nil {
-						go p.onEvent(ev)
+						dispatchMu.Lock()
+						if !stopping {
+							select {
+							case events <- ev:
+							default:
+							}
+						}
+						dispatchMu.Unlock()
 					}
 				}
 				return
 			}
 			if m.Method == protocol.MethodShutdown {
+				dispatchMu.Lock()
+				stopping = true
+				dispatchMu.Unlock()
 				p.send(protocol.Response(*m.ID, struct{}{}))
 				once.Do(func() { close(stop) })
 				return
 			}
+			dispatchMu.Lock()
+			if stopping {
+				dispatchMu.Unlock()
+				return
+			}
 			wg.Add(1)
+			dispatchMu.Unlock()
 			go func() {
 				defer wg.Done()
 				p.answer(m)
@@ -242,9 +281,13 @@ func (p *Plugin) Serve(in io.Reader, out io.Writer) error {
 	case <-stop:
 	case <-readDone:
 	}
+	dispatchMu.Lock()
+	stopping = true
+	close(events)
+	dispatchMu.Unlock()
 	// what is still being answered gets a moment: orbit does not wait for a plugin that is slow to stop
 	drained := make(chan struct{})
-	go func() { wg.Wait(); close(drained) }()
+	go func() { wg.Wait(); <-eventsDone; close(drained) }()
 	select {
 	case <-drained:
 	case <-time.After(time.Second):

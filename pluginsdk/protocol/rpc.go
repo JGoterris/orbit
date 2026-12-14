@@ -112,13 +112,36 @@ func Request(id int64, method string, params any) []byte {
 // MaxLine is the longest message accepted, so a plugin that never ends a line cannot eat memory.
 const MaxLine = 8 << 20
 
+// readBoundedLine reads one '\n'-delimited line from br without allocating more than limit bytes.
+// When a line exceeds limit, it drains the remainder until '\n' (or EOF) and returns oversized=true.
+func readBoundedLine(br *bufio.Reader, limit int) (line []byte, oversized bool, err error) {
+	var buf []byte
+	for {
+		frag, rerr := br.ReadSlice('\n')
+		if !oversized {
+			if len(buf)+len(frag) > limit {
+				oversized = true
+				buf = nil
+			} else if len(buf) == 0 && rerr == nil {
+				return frag, false, nil
+			} else {
+				buf = append(buf, frag...)
+			}
+		}
+		if rerr == bufio.ErrBufferFull {
+			continue
+		}
+		return buf, oversized, rerr
+	}
+}
+
 // Read calls onMessage for every JSON object line of r and onJunk for the other lines (a plugin that prints
 // to stdout by mistake), until the stream ends.
 func Read(r io.Reader, onMessage func(Message), onJunk func(line []byte)) {
 	br := bufio.NewReaderSize(r, 64*1024)
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > MaxLine {
+		line, oversized, err := readBoundedLine(br, MaxLine)
+		if oversized {
 			line = nil
 		}
 		trimmed := bytes.TrimSpace(line)

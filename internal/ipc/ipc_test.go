@@ -826,3 +826,71 @@ func TestServerCloseDoesNotUnlinkForeignSocket(t *testing.T) {
 	}
 	c.Close()
 }
+
+func TestClientConcurrentCallsAndOnCloseAfterClose(t *testing.T) {
+	e := setup(t, "conc", svc("a", "sleep 30"))
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				var snap []supervisor.ServiceState
+				if err := e.client.Call(MethodSnapshot, nil, &snap); err != nil {
+					t.Errorf("concurrent Call failed: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	e.client.Close()
+	called := make(chan struct{}, 1)
+	e.client.OnClose(func() { called <- struct{}{} })
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("OnClose registered after Close must still run")
+	}
+}
+
+func TestRemotePropagatesConfigDiff(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "orbit.yaml"), []byte("services:\n  a: { cmd: sleep 30, autostart: false }\n"), 0o600)
+	cfg, err := config.LoadConfig(config.LoadOptions{Dir: dir, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := supervisor.New(cfg, supervisor.Options{StateDir: t.TempDir()})
+	srv := NewServer(sup, ServerOptions{})
+	if ok, err := srv.Start(); err != nil || !ok {
+		t.Fatalf("server start: %v %v", ok, err)
+	}
+	defer srv.Close()
+	defer sup.Dispose()
+
+	r, err := ConnectRemote(srv.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Detach()
+	if err := r.Init(); err != nil {
+		t.Fatal(err)
+	}
+	gotDiff := make(chan config.ConfigDiff, 1)
+	r.OnConfig(func(d config.ConfigDiff) { gotDiff <- d })
+
+	os.WriteFile(filepath.Join(dir, "orbit.yaml"), []byte("services:\n  a: { cmd: sleep 30, autostart: false }\n  b: { cmd: sleep 30, autostart: false }\n"), 0o600)
+	if _, err := r.Reload(nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case d := <-gotDiff:
+		if !reflect.DeepEqual(d.Added, []string{"b"}) {
+			t.Fatalf("remote OnConfig diff = %+v, want Added=[b]", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for remote OnConfig diff")
+	}
+}

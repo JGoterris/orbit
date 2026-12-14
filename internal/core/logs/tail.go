@@ -34,26 +34,58 @@ func NewFileTail(path string, onLine func(string)) *FileTail {
 	return &FileTail{path: path, onLine: onLine, interval: 50 * time.Millisecond}
 }
 
+const (
+	maxLineLen   = 16_384
+	maxTailChunk = 64 * 1024
+)
+
 // Start begins following. With a backlog it first replays the end of the file and continues from there; without
 // one it starts at the beginning.
 func (t *FileTail) Start(backlog *Backlog) {
+	t.mu.Lock()
 	if backlog != nil {
-		if st, err := os.Stat(t.path); err == nil && st.Size() > 0 {
-			for _, l := range ReadTail(t.path, backlog.Lines, backlog.Bytes) {
-				t.onLine(l)
+		if f, err := os.Open(t.path); err == nil {
+			if st, err := f.Stat(); err == nil && st.Size() > 0 {
+				size := st.Size()
+				start := max(int64(0), size-backlog.Bytes)
+				buf := make([]byte, size-start)
+				n, _ := f.ReadAt(buf, start)
+				raw := string(buf[:n])
+				if start > 0 {
+					if nl := strings.IndexByte(raw, '\n'); nl >= 0 {
+						raw = raw[nl+1:]
+					}
+				}
+				raw = strings.TrimSuffix(raw, "\n")
+				var lines []string
+				if raw != "" {
+					lines = strings.Split(raw, "\n")
+					if backlog.Lines > 0 && len(lines) > backlog.Lines {
+						lines = lines[len(lines)-backlog.Lines:]
+					}
+				}
+				t.offset = size
+				f.Close()
+				for _, l := range lines {
+					t.onLine(l)
+				}
+			} else {
+				f.Close()
 			}
-			t.offset = st.Size()
 		}
 	}
-	t.stop = make(chan struct{})
-	t.done = make(chan struct{})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	t.stop = stop
+	t.done = done
+	t.mu.Unlock()
 	go func() {
-		defer close(t.done)
+		defer close(done)
 		tick := time.NewTicker(t.interval)
 		defer tick.Stop()
 		for {
 			select {
-			case <-t.stop:
+			case <-stop:
 				return
 			case <-tick.C:
 				t.read()
@@ -64,7 +96,9 @@ func (t *FileTail) Start(backlog *Backlog) {
 
 // StartAt begins following at offset, without replaying anything before it.
 func (t *FileTail) StartAt(offset int64) {
+	t.mu.Lock()
 	t.offset = offset
+	t.mu.Unlock()
 	t.Start(nil)
 }
 
@@ -82,35 +116,49 @@ func (t *FileTail) read() {
 	}
 	if st.Size() < t.offset {
 		t.offset = 0 // truncated
+		t.pending = ""
 	}
 	if st.Size() == t.offset {
 		return
 	}
-	buf := make([]byte, st.Size()-t.offset)
-	n, _ := f.ReadAt(buf, t.offset)
-	t.offset += int64(n)
-	t.pending += string(buf[:n])
-	for {
-		nl := strings.IndexByte(t.pending, '\n')
-		if nl == -1 {
+	buf := make([]byte, min(st.Size()-t.offset, int64(maxTailChunk)))
+	for t.offset < st.Size() {
+		want := min(st.Size()-t.offset, int64(len(buf)))
+		n, rerr := f.ReadAt(buf[:want], t.offset)
+		if n > 0 {
+			t.offset += int64(n)
+			t.pending += string(buf[:n])
+			for {
+				nl := strings.IndexByte(t.pending, '\n')
+				if nl == -1 {
+					if len(t.pending) > maxLineLen {
+						t.onLine(strings.ToValidUTF8(t.pending[:maxLineLen], string(utf8.RuneError)))
+						t.pending = t.pending[maxLineLen:]
+						continue
+					}
+					break
+				}
+				t.onLine(t.pending[:nl])
+				t.pending = t.pending[nl+1:]
+			}
+		}
+		if n == 0 || (rerr != nil && rerr != io.EOF) {
 			break
 		}
-		t.onLine(t.pending[:nl])
-		t.pending = t.pending[nl+1:]
 	}
 }
 
 // Stop ends the following. With drain it first reads what is left, including a last line without a newline.
 func (t *FileTail) Stop(drain bool) {
-	if t.stop == nil {
+	t.mu.Lock()
+	stop, done := t.stop, t.done
+	t.stop = nil
+	t.mu.Unlock()
+	if stop == nil {
 		return
 	}
-	select {
-	case <-t.stop:
-	default:
-		close(t.stop)
-	}
-	<-t.done
+	close(stop)
+	<-done
 	if !drain {
 		return
 	}
@@ -120,7 +168,7 @@ func (t *FileTail) Stop(drain bool) {
 	t.pending = ""
 	t.mu.Unlock()
 	if rest != "" {
-		t.onLine(rest)
+		t.onLine(strings.ToValidUTF8(rest, string(utf8.RuneError)))
 	}
 }
 
@@ -132,16 +180,24 @@ func PipeLines(r io.Reader, onLine func(string)) {
 	br := bufio.NewReaderSize(r, 32*1024)
 	var buf strings.Builder
 	for {
-		chunk, err := br.ReadString('\n')
-		buf.WriteString(chunk)
-		if strings.HasSuffix(chunk, "\n") {
-			line := strings.TrimSuffix(buf.String(), "\n")
-			buf.Reset()
-			onLine(line)
-		} else if buf.Len() > 16_384 {
-			// guard against output without newlines growing forever
-			onLine(buf.String())
-			buf.Reset()
+		chunk, err := br.ReadSlice('\n')
+		if len(chunk) > 0 {
+			if chunk[len(chunk)-1] == '\n' {
+				buf.Write(chunk[:len(chunk)-1])
+				onLine(strings.ToValidUTF8(buf.String(), string(utf8.RuneError)))
+				buf.Reset()
+			} else {
+				buf.Write(chunk)
+				for buf.Len() > maxLineLen {
+					s := buf.String()
+					onLine(strings.ToValidUTF8(s[:maxLineLen], string(utf8.RuneError)))
+					buf.Reset()
+					buf.WriteString(s[maxLineLen:])
+				}
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
 		}
 		if err != nil {
 			break

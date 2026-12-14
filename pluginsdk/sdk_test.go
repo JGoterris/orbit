@@ -1,6 +1,7 @@
 package pluginsdk
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -259,5 +260,44 @@ func TestEventsReachThePlugin(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no event")
+	}
+}
+
+func TestServeShutdownFollowedByRequestAndOnEventPanic(t *testing.T) {
+	p := New()
+	p.Action("a", func(ActionRequest) (*protocol.InvokeResult, error) { return nil, nil })
+	var seq []string
+	var mu sync.Mutex
+	p.OnEvent(func(e protocol.Event) {
+		mu.Lock()
+		seq = append(seq, e.Status)
+		mu.Unlock()
+		if e.Status == "panic" {
+			panic("boom")
+		}
+	})
+	var in bytes.Buffer
+	in.Write(protocol.Notification(protocol.NotifyEvent, protocol.Event{Kind: protocol.EventState, Service: "api", Status: "panic"}))
+	in.Write(protocol.Notification(protocol.NotifyEvent, protocol.Event{Kind: protocol.EventState, Service: "api", Status: "running"}))
+	in.Write(protocol.Request(1, protocol.MethodShutdown, nil))
+	// Buffered request immediately after shutdown must not trigger WaitGroup reuse panic.
+	in.Write(protocol.Request(2, protocol.MethodActionInvoke, protocol.InvokeParams{Action: "a"}))
+	var out bytes.Buffer
+	if err := p.Serve(&in, &out); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(seq, ",") != "panic,running" {
+		t.Fatalf("event order = %v, want [panic running]", seq)
+	}
+}
+
+func TestProtocolReadDropsOversizedLine(t *testing.T) {
+	big := strings.Repeat("x", protocol.MaxLine+1024) + "\n" + string(protocol.Notification(protocol.NotifyEvent, protocol.Event{Service: "ok"}))
+	var msgs []protocol.Message
+	protocol.Read(strings.NewReader(big), func(m protocol.Message) { msgs = append(msgs, m) }, nil)
+	if len(msgs) != 1 || msgs[0].Method != protocol.NotifyEvent {
+		t.Fatalf("expected valid message after oversized line, got %+v", msgs)
 	}
 }

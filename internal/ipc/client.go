@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,18 +11,20 @@ import (
 
 // Client talks to an orbit supervisor over its socket.
 type Client struct {
-	conn net.Conn
+	conn    net.Conn
+	writeMu sync.Mutex
 
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan Message
 	closed  bool
 
-	notifyMu  sync.Mutex
-	onNotify  func(Message)
-	closeOnce sync.Once
-	onClose   []func()
-	done      chan struct{}
+	notifyMu     sync.Mutex
+	onNotify     func(Message)
+	closeOnce    sync.Once
+	notifyClosed bool
+	onClose      []func()
+	done         chan struct{}
 }
 
 // Connect dials a socket; it fails when nobody is listening.
@@ -75,7 +78,9 @@ func (c *Client) shutdown() {
 		c.conn.Close()
 		close(c.done)
 		c.notifyMu.Lock()
+		c.notifyClosed = true
 		fns := c.onClose
+		c.onClose = nil
 		c.notifyMu.Unlock()
 		for _, f := range fns {
 			f()
@@ -90,11 +95,17 @@ func (c *Client) OnNotification(fn func(Message)) {
 	c.notifyMu.Unlock()
 }
 
-// OnClose registers a function called once when the connection ends.
+// OnClose registers a function called once when the connection ends. If it already ended, fn runs immediately.
 func (c *Client) OnClose(fn func()) {
 	c.notifyMu.Lock()
-	c.onClose = append(c.onClose, fn)
+	already := c.notifyClosed
+	if !already {
+		c.onClose = append(c.onClose, fn)
+	}
 	c.notifyMu.Unlock()
+	if already {
+		fn()
+	}
 }
 
 // Closed reports whether the connection has ended.
@@ -115,6 +126,20 @@ func (c *Client) Call(method string, params any, out any) error {
 // CallWithin is Call that gives up when there is no answer after d (0: wait for as long as it takes). It is for
 // asking an orbit that may be hung, such as when probing every orbit that runs.
 func (c *Client) CallWithin(d time.Duration, method string, params any, out any) error {
+	if d <= 0 {
+		return c.CallContext(context.Background(), method, params, out)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	err := c.CallContext(ctx, method, params, out)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("orbit does not answer")
+	}
+	return err
+}
+
+// CallContext sends a request and cancels waiting when ctx is done.
+func (c *Client) CallContext(ctx context.Context, method string, params any, out any) error {
 	var raw json.RawMessage
 	if params != nil {
 		b, err := json.Marshal(params)
@@ -133,27 +158,25 @@ func (c *Client) CallWithin(d time.Duration, method string, params any, out any)
 	c.nextID++
 	c.pending[id] = ch
 	c.mu.Unlock()
-	if _, err := c.conn.Write(encode(Message{ID: &id, Method: method, Params: raw})); err != nil {
+	frame := encode(Message{ID: &id, Method: method, Params: raw})
+	c.writeMu.Lock()
+	_, err := c.conn.Write(frame)
+	c.writeMu.Unlock()
+	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
 		return err
 	}
-	var expired <-chan time.Time
-	if d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		expired = t.C
-	}
 	var m Message
 	var ok bool
 	select {
 	case m, ok = <-ch:
-	case <-expired:
+	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return errors.New("orbit does not answer")
+		return ctx.Err()
 	}
 	if !ok {
 		return errors.New("connection to orbit closed")

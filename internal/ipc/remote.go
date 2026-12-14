@@ -54,7 +54,7 @@ func ConnectRemote(path string) (*Remote, error) {
 		return nil, err
 	}
 	var hello Hello
-	if err := client.Call(MethodHello, nil, &hello); err != nil {
+	if err := client.CallWithin(2*time.Second, MethodHello, nil, &hello); err != nil {
 		client.Close()
 		return nil, err
 	}
@@ -63,13 +63,18 @@ func ConnectRemote(path string) (*Remote, error) {
 		return nil, fmt.Errorf("the running orbit (v%s) speaks protocol %d, this one speaks %d: run `orbit down` and try again",
 			hello.Version, hello.Protocol, Protocol)
 	}
+	if hello.Config == nil {
+		client.Close()
+		return nil, fmt.Errorf("orbit returned an empty config in hello")
+	}
 	r := &Remote{client: client, Hello: hello, logStore: logs.NewStore(0, 0), states: map[string]supervisor.ServiceState{}}
 	r.plugins = newRemotePlugins(client, hello.Plugins, hello.Badges)
 	r.cfg = hello.Config
 	r.pending = hello.Pending
 	r.refreshGraph()
 	for _, n := range r.cfg.Order {
-		r.states[n] = supervisor.ServiceState{Name: n, Status: supervisor.Stopped}
+		oneshot := r.cfg.Services[n] != nil && r.cfg.Services[n].Oneshot
+		r.states[n] = supervisor.ServiceState{Name: n, Status: supervisor.Stopped, Oneshot: oneshot}
 	}
 	client.OnClose(func() {
 		r.changeBus.Emit("")
@@ -218,6 +223,7 @@ func (r *Remote) Init() error {
 		Snapshot []supervisor.ServiceState `json:"snapshot"`
 	}
 	if err := r.client.Call(MethodSubscribe, map[string]any{"states": true, "logs": true}, &sub); err != nil {
+		r.client.OnNotification(nil)
 		return err
 	}
 	r.mu.Lock()
@@ -226,23 +232,25 @@ func (r *Remote) Init() error {
 	}
 	r.mu.Unlock()
 	if err := r.plugins.reload(); err != nil {
+		r.client.OnNotification(nil)
 		return err
 	}
 	var history []logs.Line
 	if err := r.client.Call(MethodLogs, map[string]any{"limit": historyLines}, &history); err != nil {
+		r.client.OnNotification(nil)
 		return err
 	}
 	for _, l := range history {
 		r.ingest(l)
 	}
+	// Hold mu while draining buffered notifications so newer live notifications stay strictly ordered after them.
 	mu.Lock()
-	loading = false
-	pending := buffered
-	buffered = nil
-	mu.Unlock()
-	for _, m := range pending {
+	for _, m := range buffered {
 		r.apply(m)
 	}
+	buffered = nil
+	loading = false
+	mu.Unlock()
 	r.changeBus.Emit("")
 	return nil
 }
@@ -277,11 +285,12 @@ func (r *Remote) apply(m Message) {
 	case NotifyConfig:
 		var p struct {
 			Config *config.OrbitConfig `json:"config"`
+			Diff   config.ConfigDiff   `json:"diff"`
 		}
 		if json.Unmarshal(m.Params, &p) != nil || p.Config == nil {
 			return
 		}
-		r.setConfig(p.Config)
+		r.setConfig(p.Config, p.Diff)
 	case NotifyConfigPending:
 		var p struct {
 			Pending *supervisor.PendingConfig `json:"pending"`
@@ -310,7 +319,7 @@ func (r *Remote) apply(m Message) {
 }
 
 // setConfig: the daemon applied a new config: services come and go, the graph is recomputed.
-func (r *Remote) setConfig(cfg *config.OrbitConfig) {
+func (r *Remote) setConfig(cfg *config.OrbitConfig, diff config.ConfigDiff) {
 	r.mu.Lock()
 	prev := r.cfg
 	r.cfg = cfg
@@ -322,12 +331,13 @@ func (r *Remote) setConfig(cfg *config.OrbitConfig) {
 	}
 	for _, name := range cfg.Order {
 		if _, ok := r.states[name]; !ok {
-			r.states[name] = supervisor.ServiceState{Name: name, Status: supervisor.Stopped}
+			oneshot := cfg.Services[name] != nil && cfg.Services[name].Oneshot
+			r.states[name] = supervisor.ServiceState{Name: name, Status: supervisor.Stopped, Oneshot: oneshot}
 		}
 	}
 	r.pending = nil
 	r.mu.Unlock()
-	r.configBus.Emit(config.ConfigDiff{})
+	r.configBus.Emit(diff)
 	r.changeBus.Emit("")
 }
 

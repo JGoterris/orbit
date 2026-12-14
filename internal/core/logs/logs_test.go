@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -131,4 +132,80 @@ func TestPipeLines(t *testing.T) {
 	if want := []string{"a", "b\r", "last"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("lines = %q, want %q", got, want)
 	}
+}
+
+func TestPipeLinesBoundedWithoutNewlines(t *testing.T) {
+	big := strings.Repeat("a", 50_000)
+	var chunks []string
+	PipeLines(strings.NewReader(big), func(l string) { chunks = append(chunks, l) })
+	if len(chunks) < 3 {
+		t.Fatalf("expected chunked output, got %d chunks", len(chunks))
+	}
+	total := 0
+	for _, c := range chunks {
+		if len(c) > maxLineLen {
+			t.Fatalf("chunk len = %d > %d", len(c), maxLineLen)
+		}
+		total += len(c)
+	}
+	if total != len(big) {
+		t.Fatalf("total bytes = %d, want %d", total, len(big))
+	}
+}
+
+func TestFileTailTruncationAndConcurrentStop(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "t.log")
+	os.WriteFile(file, []byte("partial-before-trunc"), 0o600)
+	var mu sync.Mutex
+	var got []string
+	tail := NewFileTail(file, func(l string) { mu.Lock(); got = append(got, l); mu.Unlock() })
+	tail.Start(nil)
+	time.Sleep(120 * time.Millisecond)
+	// Truncate and write a fresh line shorter than previous offset: pending must not splice.
+	os.WriteFile(file, []byte("fresh\n"), 0o600)
+	time.Sleep(150 * time.Millisecond)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() { defer wg.Done(); tail.Stop(true) }()
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(got, []string{"fresh"}) {
+		t.Fatalf("lines after truncation = %q, want [fresh]", got)
+	}
+}
+
+func TestStoreTraceCloneNoDataRace(t *testing.T) {
+	store := NewStore(100, 100)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			store.Append("api", Stderr, "Error: boom")
+			store.Append("api", Stderr, "    at handler (/app/server.js:12:5)")
+			store.Append("api", Stderr, "    at router (/app/router.js:34:9)")
+		}
+		close(stop)
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			for _, l := range store.Lines("api") {
+				if l.Trace != nil {
+					_ = l.Trace.Frames
+					_ = l.Trace.Summary
+				}
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	wg.Wait()
 }

@@ -96,37 +96,49 @@ func Register(path, name string, now int64) bool {
 	if now == 0 {
 		now = time.Now().UnixMilli()
 	}
-	list := Read()
-	entry := Entry{Path: path, Name: name, LastOpened: now}
-	var rest []Entry
-	for _, p := range list {
-		if p.Path == path {
-			entry.Pinned = p.Pinned
-		} else {
-			rest = append(rest, p)
+	ok := false
+	userconfig.WithFileLock(file(), func() {
+		list := Read()
+		entry := Entry{Path: path, Name: name, LastOpened: now}
+		var rest []Entry
+		for _, p := range list {
+			if p.Path == path {
+				entry.Pinned = p.Pinned
+			} else {
+				rest = append(rest, p)
+			}
 		}
-	}
-	return write(append(rest, entry))
+		ok = write(append(rest, entry))
+	})
+	return ok
 }
 
 func SetPinned(path string, pinned bool) bool {
-	list := Read()
-	for i := range list {
-		if list[i].Path == path {
-			list[i].Pinned = pinned
+	ok := false
+	userconfig.WithFileLock(file(), func() {
+		list := Read()
+		for i := range list {
+			if list[i].Path == path {
+				list[i].Pinned = pinned
+			}
 		}
-	}
-	return write(list)
+		ok = write(list)
+	})
+	return ok
 }
 
 func Forget(path string) bool {
-	var rest []Entry
-	for _, p := range Read() {
-		if p.Path != path {
-			rest = append(rest, p)
+	ok := false
+	userconfig.WithFileLock(file(), func() {
+		var rest []Entry
+		for _, p := range Read() {
+			if p.Path != path {
+				rest = append(rest, p)
+			}
 		}
-	}
-	return write(rest)
+		ok = write(rest)
+	})
+	return ok
 }
 
 // Status is what is going on in a remembered project.

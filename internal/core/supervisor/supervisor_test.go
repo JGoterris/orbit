@@ -849,3 +849,50 @@ services:
 		t.Fatalf("other API = %q", got)
 	}
 }
+
+func TestStartOnUnhealthyServiceDoesNotHang(t *testing.T) {
+	s := newSup(t, cfgOf(
+		svc("db", "sleep 30", func(c *config.ServiceConfig) {
+			c.StartTimeout = 300
+			c.Health = &config.HealthCheck{Cmd: "exit 1", Interval: 100, Timeout: 200}
+		}),
+		svc("api", "sleep 30", func(c *config.ServiceConfig) { c.DependsOn = []string{"db"} }),
+	))
+	if s.Start("db") {
+		t.Fatal("db should time out and be unhealthy")
+	}
+	if st := s.State("db").Status; st != Unhealthy {
+		t.Fatalf("db status = %s, want unhealthy", st)
+	}
+	done := make(chan bool, 1)
+	go func() { done <- s.Start("api") }()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("api must not start while db is unhealthy")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Start(api) hung waiting on unhealthy dependency db")
+	}
+}
+
+func TestReloadRemovingHealthTransitionsToRunningAndStartAfterDispose(t *testing.T) {
+	s := newSup(t, cfgOf(
+		svc("api", "sleep 30", func(c *config.ServiceConfig) {
+			c.Health = &config.HealthCheck{Cmd: "exit 0", Interval: 100, Timeout: 500}
+		}),
+	))
+	if !s.Start("api") || s.State("api").Status != Healthy {
+		t.Fatalf("api = %+v", s.State("api"))
+	}
+	if _, err := s.Reload(cfgOf(svc("api", "sleep 30"))); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.State("api"); st.Status != Running || st.Health != "" {
+		t.Fatalf("after removing health, api = %+v", st)
+	}
+	s.Dispose()
+	if s.Start("api") {
+		t.Fatal("Start after Dispose must return false without launching")
+	}
+}

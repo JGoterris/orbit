@@ -26,7 +26,7 @@ func ptySupported() bool { return true }
 
 // startPTY runs argv on a new pseudo-terminal that becomes its controlling terminal (job control, ctrl+c and ctrl+z
 // work in an interactive shell).
-func startPTY(argv []string, dir string, env []string, cols, rows int) (ptyProcess, error) {
+func startPTY(argv []string, _ bool, dir string, env []string, cols, rows int) (ptyProcess, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = env

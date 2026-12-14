@@ -60,12 +60,23 @@ func (s *Session) Sup() supervisor.Like {
 
 // notifyOf: services that run in this process (not in a daemon) notify the desktop from here.
 func (s *Session) notifyOf(sup supervisor.Like) {
-	if s.stopNotify != nil {
-		s.stopNotify()
-		s.stopNotify = nil
+	s.mu.Lock()
+	prev := s.stopNotify
+	s.stopNotify = nil
+	s.mu.Unlock()
+	if prev != nil {
+		prev()
 	}
 	if local, ok := sup.(*supervisor.Supervisor); ok {
-		s.stopNotify = notify.Attach(local, notify.Options{})
+		cancel := notify.Attach(local, notify.Options{})
+		s.mu.Lock()
+		if s.sup == sup {
+			s.stopNotify = cancel
+			s.mu.Unlock()
+		} else {
+			s.mu.Unlock()
+			cancel()
+		}
 	}
 }
 
@@ -79,8 +90,13 @@ func (s *Session) Serve() {
 	srv := ipc.NewServer(sup, ipc.ServerOptions{Version: s.opts.Version, OnShutdown: s.opts.OnShutdown})
 	if started, err := srv.Start(); err == nil && started {
 		s.mu.Lock()
-		s.srv = srv
-		s.mu.Unlock()
+		if s.sup == sup && s.srv == nil {
+			s.srv = srv
+			s.mu.Unlock()
+		} else {
+			s.mu.Unlock()
+			srv.Close()
+		}
 	}
 }
 
@@ -98,6 +114,8 @@ func (s *Session) CloseIPC() {
 // SwitchTo opens the project in dir: how says what happens to the services of the current one ("stop" them, or
 // "detach" and leave them running to be picked up the next time that project is opened). On error nothing changed.
 func (s *Session) SwitchTo(dir, how string) (supervisor.Like, *Relaunch, error) {
+	// Wait for any previous switch's background Init to finish before tearing down prev.
+	s.initing.Wait()
 	prev := s.Sup()
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil, nil, fmt.Errorf("%s is not a folder", dir)
@@ -126,15 +144,21 @@ func (s *Session) SwitchTo(dir, how string) (supervisor.Like, *Relaunch, error) 
 	} else {
 		local := supervisor.New(cfg, supervisor.Options{Plugins: plugins.ForProject(cfg, s.opts.Version)})
 		if holder := state.AcquireLock(local.StateDir()); holder != 0 {
+			if holder == state.UnknownHolder {
+				return nil, nil, fmt.Errorf("%s is already open in another orbit (starting)", cfg.Name)
+			}
 			return nil, nil, fmt.Errorf("%s is already open in another orbit (pid %d)", cfg.Name, holder)
 		}
 		next = local
 	}
 
 	s.CloseIPC()
-	if s.stopNotify != nil {
-		s.stopNotify()
-		s.stopNotify = nil
+	s.mu.Lock()
+	stopN := s.stopNotify
+	s.stopNotify = nil
+	s.mu.Unlock()
+	if stopN != nil {
+		stopN()
 	}
 	if how == "detach" {
 		prev.Detach()
@@ -153,10 +177,14 @@ func (s *Session) SwitchTo(dir, how string) (supervisor.Like, *Relaunch, error) 
 	s.mu.Unlock()
 	s.notifyOf(next)
 	projects.Register(cfg.Root, cfg.Name, 0)
-	if _, remote := next.(*ipc.Remote); !remote {
-		s.Serve()
-	}
+	_, isRemote := next.(*ipc.Remote)
 	s.initing.Add(1)
-	go func() { defer s.initing.Done(); next.Init() }()
+	go func() {
+		defer s.initing.Done()
+		next.Init()
+		if !isRemote && s.Sup() == next {
+			s.Serve()
+		}
+	}()
 	return next, relaunch, nil
 }

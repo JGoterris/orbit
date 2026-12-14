@@ -93,6 +93,8 @@ type FileWatcher struct {
 	// recursive roots, as absolute paths: new directories below them get a watch too
 	recursiveRoots []string
 	stop           chan struct{}
+	done           chan struct{}
+	fireMu         sync.Mutex
 }
 
 func New(cwd string, cfg config.WatchConfig, hooks Hooks) *FileWatcher {
@@ -159,8 +161,19 @@ func (w *FileWatcher) Start() {
 		w.fail(err)
 		return
 	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var roots []string
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		fw.Close()
+		return
+	}
 	w.watcher = fw
-	w.stop = make(chan struct{})
+	w.stop = stop
+	w.done = done
+	w.mu.Unlock()
 	for _, root := range Roots(w.cfg.Paths) {
 		abs := w.cwd
 		if root.Dir != "" {
@@ -171,56 +184,72 @@ func (w *FileWatcher) Start() {
 			if dir == "" {
 				dir = "."
 			}
-			w.hooks.OnError("watch: " + dir + " does not exist, not watching it")
+			if w.hooks.OnError != nil {
+				w.hooks.OnError("watch: " + dir + " does not exist, not watching it")
+			}
 			continue
 		}
 		if root.Recursive {
-			w.recursiveRoots = append(w.recursiveRoots, abs)
-			w.addTree(abs)
+			roots = append(roots, abs)
+			w.addTree(fw, abs)
 		} else if err := fw.Add(abs); err != nil {
 			w.fail(err)
 		}
 	}
-	go w.loop()
+	w.mu.Lock()
+	w.recursiveRoots = roots
+	w.mu.Unlock()
+	go w.loop(fw, stop, done)
 }
 
 // addTree watches dir and every directory below it that is not ignored.
-func (w *FileWatcher) addTree(dir string) {
+func (w *FileWatcher) addTree(fw *fsnotify.Watcher, dir string) {
+	limitHit := false
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if limitHit {
+			return filepath.SkipAll
+		}
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		if path != dir {
-			rel, rerr := filepath.Rel(w.cwd, path)
-			if rerr == nil && w.ignored(filepath.ToSlash(rel)+"/x") {
+		if rel, rerr := filepath.Rel(w.cwd, path); rerr == nil && rel != "." && rel != "" {
+			if w.ignored(filepath.ToSlash(rel) + "/x") {
 				return filepath.SkipDir
 			}
 		}
-		if err := w.watcher.Add(path); err != nil {
+		if err := fw.Add(path); err != nil {
 			w.fail(err)
+			msg := err.Error()
+			if strings.Contains(msg, "too many open files") || strings.Contains(msg, "no space left") {
+				limitHit = true
+				return filepath.SkipAll
+			}
 		}
 		return nil
 	})
 }
 
-func (w *FileWatcher) loop() {
+func (w *FileWatcher) loop(fw *fsnotify.Watcher, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
 	for {
 		select {
-		case <-w.stop:
+		case <-stop:
 			return
-		case ev, ok := <-w.watcher.Events:
+		case ev, ok := <-fw.Events:
 			if !ok {
 				return
 			}
 			if ev.Has(fsnotify.Create) {
 				if st, err := os.Stat(ev.Name); err == nil && st.IsDir() && w.underRecursiveRoot(ev.Name) {
-					w.addTree(ev.Name)
+					if rel, rerr := filepath.Rel(w.cwd, ev.Name); rerr != nil || !w.ignored(filepath.ToSlash(rel)+"/x") {
+						w.addTree(fw, ev.Name)
+					}
 				}
 			}
 			if rel, err := filepath.Rel(w.cwd, ev.Name); err == nil {
 				w.Touch(filepath.ToSlash(rel))
 			}
-		case err, ok := <-w.watcher.Errors:
+		case err, ok := <-fw.Errors:
 			if !ok {
 				return
 			}
@@ -230,7 +259,10 @@ func (w *FileWatcher) loop() {
 }
 
 func (w *FileWatcher) underRecursiveRoot(path string) bool {
-	for _, r := range w.recursiveRoots {
+	w.mu.Lock()
+	roots := w.recursiveRoots
+	w.mu.Unlock()
+	for _, r := range roots {
 		if path == r || strings.HasPrefix(path, r+string(filepath.Separator)) {
 			return true
 		}
@@ -247,15 +279,23 @@ func (w *FileWatcher) Close() {
 	}
 	w.closed = true
 	notify := w.clearLocked()
+	stop, done, fw := w.stop, w.done, w.watcher
+	w.stop, w.done, w.watcher = nil, nil, nil
 	w.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+	if fw != nil {
+		fw.Close()
+	}
+	if done != nil {
+		<-done
+	}
+	// wait for any in-flight fire() callback to finish so OnTrigger never runs after Close returns
+	w.fireMu.Lock()
+	w.fireMu.Unlock()
 	if notify && w.hooks.OnPending != nil {
 		w.hooks.OnPending(false)
-	}
-	if w.stop != nil {
-		close(w.stop)
-	}
-	if w.watcher != nil {
-		w.watcher.Close()
 	}
 }
 
@@ -294,6 +334,8 @@ func (w *FileWatcher) scheduleLocked(delay time.Duration) {
 }
 
 func (w *FileWatcher) fire() {
+	w.fireMu.Lock()
+	defer w.fireMu.Unlock()
 	w.mu.Lock()
 	if w.closed || w.paused {
 		w.mu.Unlock()

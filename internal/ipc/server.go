@@ -67,10 +67,12 @@ type Server struct {
 	onShutdown func(how string)
 	daemon     bool
 
-	mu       sync.Mutex
-	listener net.Listener
-	conns    map[*serverConn]struct{}
-	cancels  []func()
+	mu           sync.Mutex
+	listener     net.Listener
+	conns        map[*serverConn]struct{}
+	cancels      []func()
+	closed       bool
+	lastActivity time.Time
 }
 
 // ServerOptions of NewServer.
@@ -98,6 +100,19 @@ func (s *Server) ClientCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.conns)
+}
+
+// LastActivity is the last time a client connected or sent a request.
+func (s *Server) LastActivity() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastActivity
+}
+
+func (s *Server) touch() {
+	s.mu.Lock()
+	s.lastActivity = time.Now()
+	s.mu.Unlock()
 }
 
 // Start begins listening. It returns false when another orbit already answers on this socket.
@@ -136,11 +151,7 @@ func (s *Server) Start() (bool, error) {
 			return false, err
 		}
 	}
-	s.mu.Lock()
-	s.listener = ln
-	s.mu.Unlock()
-
-	s.cancels = []func(){
+	cancels := []func(){
 		s.sup.OnChange(func(name string) {
 			if name == "" {
 				return
@@ -183,6 +194,19 @@ func (s *Server) Start() (bool, error) {
 			s.broadcast(NotifyLog, func(sub subscription) bool { return sub.logs && wants(sub, l.Service) }, l)
 		}),
 	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		for _, c := range cancels {
+			c()
+		}
+		ln.Close()
+		return false, nil
+	}
+	s.listener = ln
+	s.cancels = cancels
+	s.lastActivity = time.Now()
+	s.mu.Unlock()
 	go s.acceptLoop(ln)
 	return true, nil
 }
@@ -204,6 +228,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 // Close stops listening and hangs up on every client.
 func (s *Server) Close() {
 	s.mu.Lock()
+	s.closed = true
 	cancels := s.cancels
 	s.cancels = nil
 	ln := s.listener
@@ -251,7 +276,13 @@ func (s *Server) broadcast(method string, pick func(subscription) bool, params a
 func (s *Server) serve(conn net.Conn) {
 	c := &serverConn{conn: conn, out: make(chan []byte, outQueue), closed: make(chan struct{})}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		conn.Close()
+		return
+	}
 	s.conns[c] = struct{}{}
+	s.lastActivity = time.Now()
 	s.mu.Unlock()
 	defer func() {
 		c.close()
@@ -297,6 +328,7 @@ func (s *Server) serve(conn net.Conn) {
 			return
 		}
 		go func() {
+			s.touch()
 			res, err := s.handle(c, m.Method, m.Params)
 			reply(m.ID, res, err)
 		}()
@@ -498,7 +530,9 @@ func (s *Server) handle(c *serverConn, method string, raw json.RawMessage) (any,
 			}
 		}
 		sup.ClearLogs(service)
-		s.broadcast(NotifyCleared, func(subscription) bool { return true }, struct {
+		s.broadcast(NotifyCleared, func(sub subscription) bool {
+			return (sub.logs || sub.states) && (service == "" || wants(sub, service))
+		}, struct {
 			Service string `json:"service,omitempty"`
 		}{service})
 		return ok, nil

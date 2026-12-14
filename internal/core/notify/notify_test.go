@@ -298,3 +298,22 @@ func TestPowershellQuotesCannotEndTheString(t *testing.T) {
 		t.Fatalf("encoded script differs:\n%s", got)
 	}
 }
+
+func TestThrottledDownStillRecoversAndDedupesGroup(t *testing.T) {
+	h := setup(nil)
+	h.sup.set("api", "crashed", "err1")
+	settle()
+	// Recover once so down[api] clears, then crash again within throttleMs so the crash is throttled.
+	h.sup.set("api", "running")
+	settle()
+	h.sup.set("api", "crashed", "err2")
+	settle()
+	// Even though the second crash was throttled, down[api] must be set so recovery still fires after throttleMs.
+	h.advance(65_000)
+	h.sup.set("api", "running")
+	settle()
+	got := h.got()
+	if len(got) != 3 || !strings.Contains(got[2].Body, "api recovered") {
+		t.Fatalf("expected recovery notice after throttled crash, got %+v", got)
+	}
+}

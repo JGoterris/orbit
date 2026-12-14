@@ -134,15 +134,45 @@ func (m *Message) IsResponse() bool {
 	return m.ID != nil && m.Method == "" && (m.Result != nil || m.Error != nil)
 }
 
+// maxIPCMessage bounds a single JSON-RPC line so a misbehaving peer cannot exhaust memory.
+const maxIPCMessage = 32 << 20
+
 func encode(m Message) []byte {
 	m.JSONRPC = "2.0"
-	b, _ := json.Marshal(m)
+	b, err := json.Marshal(m)
+	if err != nil {
+		b, _ = json.Marshal(Message{JSONRPC: "2.0", ID: m.ID, Error: &RPCError{Code: ErrInternal, Message: err.Error()}})
+	}
 	return append(b, '\n')
 }
 
 func notification(method string, params any) []byte {
-	raw, _ := json.Marshal(params)
+	raw, err := json.Marshal(params)
+	if err != nil {
+		raw = []byte("{}")
+	}
 	return encode(Message{Method: method, Params: raw})
+}
+
+func readBoundedLine(br *bufio.Reader, limit int) (line []byte, oversized bool, err error) {
+	var buf []byte
+	for {
+		frag, rerr := br.ReadSlice('\n')
+		if !oversized {
+			if len(buf)+len(frag) > limit {
+				oversized = true
+				buf = nil
+			} else if len(buf) == 0 && rerr == nil {
+				return frag, false, nil
+			} else {
+				buf = append(buf, frag...)
+			}
+		}
+		if rerr == bufio.ErrBufferFull {
+			continue
+		}
+		return buf, oversized, rerr
+	}
 }
 
 // readMessages calls onMessage for every JSON object line of r and onBad for the lines that are not one, until the
@@ -150,8 +180,12 @@ func notification(method string, params any) []byte {
 func readMessages(r io.Reader, onMessage func(Message), onBad func()) {
 	br := bufio.NewReaderSize(r, 64*1024)
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
+		line, oversized, err := readBoundedLine(br, maxIPCMessage)
+		if oversized {
+			if onBad != nil {
+				onBad()
+			}
+		} else if len(line) > 0 {
 			trimmed := trimSpace(line)
 			if len(trimmed) > 0 {
 				var m Message

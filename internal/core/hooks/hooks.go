@@ -3,6 +3,7 @@ package hooks
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os/exec"
 	"strconv"
@@ -63,69 +64,82 @@ func Run(phase Phase, hooks []config.Hook, ctx Context) Result {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = ctx.Cwd
 		cmd.Env = proc.EnvList(extra)
+		cmd.WaitDelay = 2 * time.Second
 		// own process group: a timeout or a stop kills the whole tree
 		platform.SetDetached(cmd)
 		if verbatim {
 			platform.SetVerbatimArgs(cmd, argv)
 		}
-		stdout, err1 := cmd.StdoutPipe()
-		stderr, err2 := cmd.StderrPipe()
-		if err := firstErr(err1, err2, cmd.Start()); err != nil {
-			e := fmt.Sprintf("%s could not start: %v", phase, err)
-			ctx.Log(logs.System, "✖ "+e)
-			return Result{Error: e}
-		}
-		if ctx.Track != nil {
-			ctx.Track(cmd.Process.Pid)
-		}
-		var timedOut bool
-		var mu sync.Mutex
-		timer := time.AfterFunc(time.Duration(hook.Timeout)*time.Millisecond, func() {
-			mu.Lock()
-			timedOut = true
-			mu.Unlock()
-			platform.KillTree(cmd.Process.Pid, syscall.SIGKILL)
-		})
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); logs.PipeLines(stdout, func(l string) { ctx.Log(logs.Stdout, l) }) }()
-		go func() { defer wg.Done(); logs.PipeLines(stderr, func(l string) { ctx.Log(logs.Stderr, l) }) }()
-		wg.Wait()
-		waitErr := cmd.Wait()
-		timer.Stop()
-		if ctx.Track != nil {
-			ctx.Track(0)
-		}
+		stdout, err := cmd.StdoutPipe()
+		if err == nil {
+			var stderr io.ReadCloser
+			stderr, err = cmd.StderrPipe()
+			if err == nil {
+				err = cmd.Start()
+			}
+			if err == nil {
+				pid := cmd.Process.Pid
+				if ctx.Track != nil {
+					ctx.Track(pid)
+				}
+				var (
+					timedOut bool
+					done     bool
+					mu       sync.Mutex
+					timer    *time.Timer
+				)
+				if hook.Timeout > 0 {
+					timer = time.AfterFunc(time.Duration(hook.Timeout)*time.Millisecond, func() {
+						mu.Lock()
+						if done {
+							mu.Unlock()
+							return
+						}
+						timedOut = true
+						mu.Unlock()
+						platform.KillTree(pid, syscall.SIGKILL)
+					})
+				}
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() { defer wg.Done(); logs.PipeLines(stdout, func(l string) { ctx.Log(logs.Stdout, l) }) }()
+				go func() { defer wg.Done(); logs.PipeLines(stderr, func(l string) { ctx.Log(logs.Stderr, l) }) }()
+				wg.Wait()
+				waitErr := cmd.Wait()
+				mu.Lock()
+				done = true
+				to := timedOut
+				mu.Unlock()
+				if timer != nil {
+					timer.Stop()
+				}
+				if ctx.Track != nil {
+					ctx.Track(0)
+				}
 
-		code := 0
-		if waitErr != nil {
-			code = 1
-			if ee, ok := waitErr.(*exec.ExitError); ok {
-				code = ee.ExitCode()
+				code := 0
+				if waitErr != nil {
+					code = 1
+					if ee, ok := waitErr.(*exec.ExitError); ok {
+						code = ee.ExitCode()
+					}
+				}
+				if code != 0 || to {
+					why := fmt.Sprintf("failed (exit %d)", code)
+					if to {
+						why = fmt.Sprintf("timed out after %ds", int(math.Round(float64(hook.Timeout)/1000)))
+					}
+					e := fmt.Sprintf("%s %s: %s", phase, why, hook.Cmd)
+					ctx.Log(logs.System, "✖ "+e)
+					return Result{Error: e}
+				}
+				ctx.Log(logs.System, fmt.Sprintf("✓ %s in %.1fs", phase, time.Since(started).Seconds()))
+				continue
 			}
 		}
-		mu.Lock()
-		to := timedOut
-		mu.Unlock()
-		if code != 0 || to {
-			why := fmt.Sprintf("failed (exit %d)", code)
-			if to {
-				why = fmt.Sprintf("timed out after %ds", int(math.Round(float64(hook.Timeout)/1000)))
-			}
-			e := fmt.Sprintf("%s %s: %s", phase, why, hook.Cmd)
-			ctx.Log(logs.System, "✖ "+e)
-			return Result{Error: e}
-		}
-		ctx.Log(logs.System, fmt.Sprintf("✓ %s in %.1fs", phase, time.Since(started).Seconds()))
+		e := fmt.Sprintf("%s could not start: %v", phase, err)
+		ctx.Log(logs.System, "✖ "+e)
+		return Result{Error: e}
 	}
 	return Result{OK: true}
-}
-
-func firstErr(errs ...error) error {
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
 }

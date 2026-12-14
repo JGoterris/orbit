@@ -21,8 +21,10 @@ import (
 // Spec is what to run.
 type Spec struct {
 	Argv []string
-	Cwd  string
-	Env  map[string]string
+	// Verbatim keeps argv verbatim on Windows cmd.exe (see platform.ShellCommand).
+	Verbatim bool
+	Cwd      string
+	Env      map[string]string
 	// Title is what the modal shows
 	Title string
 }
@@ -72,7 +74,7 @@ func Resolve(svc *config.ServiceConfig, st ServiceState, o ResolveOptions) (Spec
 		case len(o.Argv) > 0:
 			spec.Argv, spec.Title = o.Argv, strings.Join(o.Argv, " ")
 		case svc.Console != "":
-			spec.Argv = platform.ShellArgv(svc.Console, svc.Shell, platform.IsWindows)
+			spec.Argv, spec.Verbatim = platform.ShellCommand(svc.Console, svc.Shell, platform.IsWindows)
 			spec.Title = svc.Console
 		}
 		return spec, nil
@@ -136,7 +138,7 @@ func NewSession(spec Spec, cols, rows int) (*Session, error) {
 		extra[k] = v
 	}
 	extra["TERM"] = "xterm-256color"
-	p, err := startPTY(spec.Argv, spec.Cwd, proc.EnvList(extra), cols, rows)
+	p, err := startPTY(spec.Argv, spec.Verbatim, spec.Cwd, proc.EnvList(extra), cols, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -164,11 +166,11 @@ func NewSession(spec Spec, cols, rows int) (*Session, error) {
 		case <-readDone:
 		case <-time.After(500 * time.Millisecond):
 		}
+		s.alive.Store(false)
 		p.Close()
 		s.mu.Lock()
 		s.code = code
 		s.mu.Unlock()
-		s.alive.Store(false)
 		close(s.done)
 	}()
 	return s, nil

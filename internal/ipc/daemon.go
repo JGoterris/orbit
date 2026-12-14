@@ -42,11 +42,22 @@ type DaemonOptions struct {
 func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 	sup := supervisor.New(cfg, supervisor.Options{Plugins: plugins.ForProject(cfg, opts.Version)})
 	if holder := state.AcquireLock(sup.StateDir()); holder != 0 {
-		fmt.Fprintf(os.Stderr, "already open for this project (pid %d)\n", holder)
+		if holder == state.UnknownHolder {
+			fmt.Fprintln(os.Stderr, "already open for this project (another orbit is starting)")
+		} else {
+			fmt.Fprintf(os.Stderr, "already open for this project (pid %d)\n", holder)
+		}
 		return 1
 	}
+	killOnExit := true
+	var stopNotify func()
 	defer func() {
-		sup.KillAllSync()
+		if stopNotify != nil {
+			stopNotify()
+		}
+		if killOnExit {
+			sup.KillAllSync()
+		}
 		state.ReleaseLock(sup.StateDir())
 	}()
 	signal.Ignore(syscallHUP()...) // the terminal that spawned us may go away
@@ -62,6 +73,7 @@ func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 					srv.Close()
 				}
 				if how == "detach" {
+					killOnExit = false
 					sup.Detach()
 				} else {
 					finished := make(chan struct{})
@@ -76,12 +88,6 @@ func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 		})
 	}
 	srv = NewServer(sup, ServerOptions{Version: opts.Version, Daemon: true, OnShutdown: func(how string) { quit(how, "asked by a client") }})
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		s := <-sigs
-		quit("stop", s.String())
-	}()
 
 	// init first: a client that connects must not race the re-attach of what a previous session left running
 	sup.Init()
@@ -92,11 +98,24 @@ func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 		} else {
 			fmt.Fprintln(os.Stderr, "another orbit already serves this project")
 		}
-		state.ReleaseLock(sup.StateDir())
+		// Never SIGKILL services adopted during Init when another orbit already serves the socket.
+		killOnExit = false
+		sup.Detach()
 		return 1
 	}
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	go func() {
+		select {
+		case s := <-sigs:
+			quit("stop", s.String())
+		case <-done:
+		}
+	}()
+
 	projects.Register(cfg.Root, cfg.Name, 0)
-	notify.Attach(sup, notify.Options{})
+	stopNotify = notify.Attach(sup, notify.Options{})
 	if b := notify.DefaultBackend(); b != nil {
 		stamp("desktop notifications: %s", b.Name)
 	} else {
@@ -106,6 +125,7 @@ func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 
 	if opts.IdleMinutes > 0 {
 		go func() {
+			idleDur := time.Duration(opts.IdleMinutes * float64(time.Minute))
 			var idleSince time.Time
 			t := time.NewTicker(10 * time.Second)
 			defer t.Stop()
@@ -118,10 +138,13 @@ func RunDaemon(cfg *config.OrbitConfig, opts DaemonOptions) int {
 						idleSince = time.Time{}
 						continue
 					}
+					if last := srv.LastActivity(); !last.IsZero() && (idleSince.IsZero() || last.After(idleSince)) {
+						idleSince = last
+					}
 					if idleSince.IsZero() {
 						idleSince = time.Now()
 					}
-					if time.Since(idleSince) >= time.Duration(opts.IdleMinutes*float64(time.Minute)) {
+					if time.Since(idleSince) >= idleDur {
 						quit("stop", fmt.Sprintf("idle for %g min", opts.IdleMinutes))
 					}
 				}

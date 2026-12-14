@@ -175,13 +175,13 @@ func (p *Process) openLog() {
 		return
 	}
 	file := LogFile(p.plugin.Manifest.Name)
-	if os.MkdirAll(filepath.Dir(file), 0o755) != nil {
+	if os.MkdirAll(filepath.Dir(file), 0o700) != nil {
 		return
 	}
 	if st, err := os.Stat(file); err == nil && st.Size() > maxLogSize {
 		os.Remove(file)
 	}
-	f, _ := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, _ := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	p.mu.Lock()
 	p.log = f
 	p.mu.Unlock()
@@ -206,8 +206,14 @@ func (p *Process) runOnce() (fatal bool, err error) {
 	}
 	cmd.Env = append(os.Environ(), Env(pl, p.init.ProjectDir)...)
 	platform.SetDetached(cmd)
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return true, fmt.Errorf("cannot open stdin pipe for %s: %w", argv[0], err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return true, fmt.Errorf("cannot open stdout pipe for %s: %w", argv[0], err)
+	}
 	if f := p.logFile(); f != nil {
 		cmd.Stderr = f
 	}
@@ -244,11 +250,13 @@ func (p *Process) runOnce() (fatal bool, err error) {
 	<-readDone
 	waitErr := cmd.Wait()
 	platform.KillTree(cmd.Process.Pid, syscall.SIGKILL)
+	p.wmu.Lock()
 	p.mu.Lock()
-	p.stdin, p.pid = nil, 0
+	p.stdin, p.pid, p.done = nil, 0, nil
 	pending := p.pending
 	p.pending = map[int64]chan protocol.Message{}
 	p.mu.Unlock()
+	p.wmu.Unlock()
 	close(done)
 	for id, ch := range pending {
 		ch <- protocol.Message{ID: &id, Error: &protocol.Error{Code: protocol.ErrInternal, Message: "plugin exited"}}
@@ -290,7 +298,11 @@ func (p *Process) dispatch(m protocol.Message) {
 			ch <- m
 		}
 	case m.IsRequest():
-		p.write(protocol.Failure(*m.ID, protocol.ErrMethod, "orbit does not handle "+m.Method+": use the orbit CLI"))
+		failLine := protocol.Failure(*m.ID, protocol.ErrMethod, "orbit does not handle "+m.Method+": use the orbit CLI")
+		select {
+		case p.outbox <- failLine:
+		default:
+		}
 	default:
 		if p.onMessage != nil {
 			p.onMessage(m)
@@ -299,16 +311,28 @@ func (p *Process) dispatch(m protocol.Message) {
 }
 
 func (p *Process) write(line []byte) error {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
 	p.mu.Lock()
 	w := p.stdin
 	p.mu.Unlock()
 	if w == nil {
 		return ErrNotRunning
 	}
-	p.wmu.Lock()
-	defer p.wmu.Unlock()
 	_, err := w.Write(line)
 	return err
+}
+
+func (p *Process) closeStdin() {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.mu.Lock()
+	w := p.stdin
+	p.stdin = nil
+	p.mu.Unlock()
+	if w != nil {
+		_ = w.Close()
+	}
 }
 
 // call sends a request and waits for its answer, whatever the status of the process. The timeout covers the
@@ -396,28 +420,24 @@ func (p *Process) Stop() {
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
+		p.supervising.Wait()
 		return
 	}
 	p.stopped = true
 	close(p.stop)
 	done, pid := p.done, p.pid
 	p.mu.Unlock()
-	if done == nil {
-		// supervise has not got a process up (it may not even have opened the log yet): it sees the stop, and it
-		// is the one that closes the log, so wait for it instead of closing a file it is about to use
+	if done == nil || pid <= 0 {
+		// supervise has not got a live process up (or is between retries): wait for it to finish and close the log.
 		p.supervising.Wait()
 		return
 	}
 	// a plugin that does not answer shutdown is hung: do not wait for it to exit as well
 	if _, err := p.call(protocol.MethodShutdown, struct{}{}, shutdownWait); err == nil {
-		p.mu.Lock()
-		if p.stdin != nil {
-			p.stdin.Close()
-		}
-		p.mu.Unlock()
+		p.closeStdin()
 		select {
 		case <-done:
-			p.closeLog()
+			p.supervising.Wait()
 			return
 		case <-time.After(shutdownWait):
 		}
@@ -429,7 +449,7 @@ func (p *Process) Stop() {
 		platform.KillTree(pid, syscall.SIGKILL)
 		<-done
 	}
-	p.closeLog()
+	p.supervising.Wait()
 }
 
 func (p *Process) closeLog() {

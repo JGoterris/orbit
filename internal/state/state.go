@@ -201,10 +201,11 @@ const UnknownHolder = -1
 // state directory cannot be written or locked, orbit runs without it.
 func AcquireLock(dir string) int {
 	locksMu.Lock()
-	defer locksMu.Unlock()
 	if locks[dir] != nil {
+		locksMu.Unlock()
 		return 0
 	}
+	locksMu.Unlock()
 	if os.MkdirAll(dir, 0o700) != nil {
 		return 0
 	}
@@ -221,8 +222,8 @@ func AcquireLock(dir string) int {
 		if ok {
 			break
 		}
-		// held: the holder writes its pid right after locking
-		if pid := lockPid(dir); pid > 0 && pid != os.Getpid() {
+		// held: the holder writes its pid right after locking; ignore a stale dead pid from an earlier crash
+		if pid := lockPid(dir); pid > 0 && pid != os.Getpid() && platform.PidAlive(pid) {
 			f.Close()
 			return pid
 		}
@@ -238,10 +239,20 @@ func AcquireLock(dir string) int {
 		f.Close()
 		return holder
 	}
-	if f.Truncate(0) == nil {
-		f.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
+	// Write new PID at offset 0 before truncating any trailing bytes so concurrent readers never observe an empty file.
+	pidBytes := []byte(strconv.Itoa(os.Getpid()))
+	if _, err := f.WriteAt(pidBytes, 0); err == nil {
+		_ = f.Truncate(int64(len(pidBytes)))
+	}
+	locksMu.Lock()
+	if locks[dir] != nil {
+		locksMu.Unlock()
+		platform.UnlockFile(f)
+		f.Close()
+		return 0
 	}
 	locks[dir] = f
+	locksMu.Unlock()
 	return 0
 }
 

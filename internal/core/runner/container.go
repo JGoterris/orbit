@@ -74,17 +74,10 @@ func (c *containerRunner) runStreaming(argv []string, dir string, env map[string
 	return code, out.String(), nil
 }
 
-func firstErr(errs ...error) error {
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
 // follow streams the container's logs and watches for it to exit.
-func (c *containerRunner) follow(id string, tail int) {
+func (c *containerRunner) follow(id string, tail int) { c.followRetry(id, tail, 0) }
+
+func (c *containerRunner) followRetry(id string, tail int, attempt int) {
 	c.detach()
 	c.mu.Lock()
 	c.generation++
@@ -95,25 +88,60 @@ func (c *containerRunner) follow(id string, tail int) {
 	// detached: a ctrl+c in the terminal must not kill our watchers before we stop the container
 	logsCmd := exec.Command("docker", "logs", "-f", "--tail", strconv.Itoa(tail), id)
 	platform.SetDetached(logsCmd)
-	stdout, e1 := logsCmd.StdoutPipe()
-	stderr, e2 := logsCmd.StderrPipe()
+	stdout, err := logsCmd.StdoutPipe()
+	if err != nil {
+		c.cb.Log(logs.System, "cannot follow the container: "+err.Error())
+		return
+	}
+	stderr, err := logsCmd.StderrPipe()
+	if err != nil {
+		c.cb.Log(logs.System, "cannot follow the container: "+err.Error())
+		return
+	}
 	waitCmd := exec.Command("docker", "wait", id)
 	platform.SetDetached(waitCmd)
-	waitOut, e3 := waitCmd.StdoutPipe()
-	if err := firstErr(e1, e2, e3, logsCmd.Start(), waitCmd.Start()); err != nil {
+	waitOut, err := waitCmd.StdoutPipe()
+	if err != nil {
+		c.cb.Log(logs.System, "cannot follow the container: "+err.Error())
+		return
+	}
+	if err := logsCmd.Start(); err != nil {
+		c.cb.Log(logs.System, "cannot follow the container: "+err.Error())
+		return
+	}
+	if err := waitCmd.Start(); err != nil {
+		if logsCmd.Process != nil {
+			_ = logsCmd.Process.Kill()
+		}
+		_ = logsCmd.Wait()
 		c.cb.Log(logs.System, "cannot follow the container: "+err.Error())
 		return
 	}
 	c.mu.Lock()
+	if gen != c.generation {
+		c.mu.Unlock()
+		if logsCmd.Process != nil {
+			_ = logsCmd.Process.Kill()
+		}
+		if waitCmd.Process != nil {
+			_ = waitCmd.Process.Kill()
+		}
+		_ = logsCmd.Wait()
+		_ = waitCmd.Wait()
+		return
+	}
 	c.followers = []*exec.Cmd{logsCmd, waitCmd}
 	c.mu.Unlock()
 
-	go logs.PipeLines(stdout, func(l string) { c.cb.Log(logs.Stdout, l) })
-	go logs.PipeLines(stderr, func(l string) { c.cb.Log(logs.Stderr, l) })
+	var logWg sync.WaitGroup
+	logWg.Add(2)
+	go func() { defer logWg.Done(); logs.PipeLines(stdout, func(l string) { c.cb.Log(logs.Stdout, l) }) }()
+	go func() { defer logWg.Done(); logs.PipeLines(stderr, func(l string) { c.cb.Log(logs.Stderr, l) }) }()
 	go func() {
 		data, _ := io.ReadAll(waitOut)
-		waitCmd.Wait()
-		logsCmd.Wait()
+		_ = waitCmd.Wait()
+		logWg.Wait()
+		_ = logsCmd.Wait()
 		c.mu.Lock()
 		stale := gen != c.generation
 		c.mu.Unlock()
@@ -132,7 +160,14 @@ func (c *containerRunner) follow(id string, tail int) {
 				return
 			}
 			if running == "true" {
-				c.follow(id, 0)
+				delay := min(time.Duration(250<<min(attempt, 4))*time.Millisecond, 5*time.Second)
+				time.Sleep(delay)
+				c.mu.Lock()
+				stale = gen != c.generation
+				c.mu.Unlock()
+				if !stale {
+					c.followRetry(id, 0, attempt+1)
+				}
 				return
 			}
 			if n, err := strconv.Atoi(exitCode); err == nil {

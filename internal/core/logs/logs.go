@@ -295,15 +295,24 @@ func (s *Store) add(l Line) {
 	}
 	ring.Push(p)
 	// listeners run under the lock so lines reach every one of them in order: they must not call back into the store
+	snap := cloneLine(*p)
 	for _, f := range s.listeners {
-		f(*p)
+		f(snap)
 	}
+}
+
+func cloneLine(l Line) Line {
+	if l.Trace != nil {
+		cp := *l.Trace
+		l.Trace = &cp
+	}
+	return l
 }
 
 func values(items []*Line) []Line {
 	out := make([]Line, len(items))
 	for i, p := range items {
-		out[i] = *p
+		out[i] = cloneLine(*p)
 	}
 	return out
 }

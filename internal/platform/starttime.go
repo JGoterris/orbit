@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strconv"
@@ -57,14 +58,10 @@ func ProcStartTime(pid int) (t int64, ok bool) {
 
 // runOutput runs argv with LC_ALL=C and returns its stdout; an error when it fails, times out or is missing.
 func runOutput(argv []string, timeout time.Duration) (string, error) {
-	cmd := exec.Command(argv[0], argv[1:]...)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	timer := time.AfterFunc(timeout, func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-	})
-	defer timer.Stop()
 	out, err := cmd.Output()
 	return string(out), err
 }

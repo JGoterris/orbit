@@ -6,9 +6,32 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/JGoterris/orbit/internal/platform"
 )
+
+var fileMu sync.Mutex
+
+// WithFileLock serializes read-modify-write updates on a JSON file both within this process and across processes.
+func WithFileLock(path string, fn func()) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0o700) == nil {
+		if f, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+			if platform.LockFile(f) == nil {
+				defer func() {
+					_ = platform.UnlockFile(f)
+					_ = f.Close()
+				}()
+			} else {
+				_ = f.Close()
+			}
+		}
+	}
+	fn()
+}
 
 // Dir is the directory of orbit's per-user settings.
 func Dir() string { return filepath.Join(platform.ConfigBase(), "orbit") }
@@ -133,49 +156,59 @@ func WriteJSONAtomic(file string, data any) bool {
 
 // Forget removes what config.json says about a plugin: its entry and the keys the user gave its actions.
 func Forget(plugin string) bool {
-	cur := Read()
-	delete(cur.Plugins, plugin)
-	for k := range cur.Keys {
-		if len(k) > len(plugin) && k[:len(plugin)+1] == plugin+"." {
-			delete(cur.Keys, k)
+	path := filepath.Join(Dir(), "config.json")
+	ok := false
+	WithFileLock(path, func() {
+		cur := Read()
+		delete(cur.Plugins, plugin)
+		for k := range cur.Keys {
+			if len(k) > len(plugin) && k[:len(plugin)+1] == plugin+"." {
+				delete(cur.Keys, k)
+			}
 		}
-	}
-	return WriteJSONAtomic(filepath.Join(Dir(), "config.json"), cur)
+		ok = WriteJSONAtomic(path, cur)
+	})
+	return ok
 }
 
 // Write merges patch into config.json: only the fields that are set replace the saved ones.
 func Write(patch Config) bool {
-	cur := Read()
-	if patch.Theme != "" {
-		cur.Theme = patch.Theme
-	}
-	if patch.Notifications != nil {
-		cur.Notifications = patch.Notifications
-	}
-	if patch.Splash != nil {
-		cur.Splash = patch.Splash
-	}
-	if patch.UpdateCheck != nil {
-		cur.UpdateCheck = patch.UpdateCheck
-	}
-	for name, ps := range patch.Plugins {
-		if cur.Plugins == nil {
-			cur.Plugins = map[string]PluginSetting{}
+	path := filepath.Join(Dir(), "config.json")
+	ok := false
+	WithFileLock(path, func() {
+		cur := Read()
+		if patch.Theme != "" {
+			cur.Theme = patch.Theme
 		}
-		existing := cur.Plugins[name]
-		if ps.Enabled != nil {
-			existing.Enabled = ps.Enabled
+		if patch.Notifications != nil {
+			cur.Notifications = patch.Notifications
 		}
-		if ps.Settings != nil {
-			existing.Settings = ps.Settings
+		if patch.Splash != nil {
+			cur.Splash = patch.Splash
 		}
-		cur.Plugins[name] = existing
-	}
-	for action, key := range patch.Keys {
-		if cur.Keys == nil {
-			cur.Keys = map[string]string{}
+		if patch.UpdateCheck != nil {
+			cur.UpdateCheck = patch.UpdateCheck
 		}
-		cur.Keys[action] = key
-	}
-	return WriteJSONAtomic(filepath.Join(Dir(), "config.json"), cur)
+		for name, ps := range patch.Plugins {
+			if cur.Plugins == nil {
+				cur.Plugins = map[string]PluginSetting{}
+			}
+			existing := cur.Plugins[name]
+			if ps.Enabled != nil {
+				existing.Enabled = ps.Enabled
+			}
+			if ps.Settings != nil {
+				existing.Settings = ps.Settings
+			}
+			cur.Plugins[name] = existing
+		}
+		for action, key := range patch.Keys {
+			if cur.Keys == nil {
+				cur.Keys = map[string]string{}
+			}
+			cur.Keys[action] = key
+		}
+		ok = WriteJSONAtomic(path, cur)
+	})
+	return ok
 }

@@ -259,10 +259,19 @@ func Attach(src Source, opts Options) (stop func()) {
 	lastAlert := map[string][2]bool{} // over, leak
 	var pending []event
 	var timer *time.Timer
+	var stopped bool
+	var flushMu sync.Mutex
 
 	flush := func() {
+		flushMu.Lock()
+		defer flushMu.Unlock()
 		mu.Lock()
 		timer = nil
+		if stopped {
+			pending = nil
+			mu.Unlock()
+			return
+		}
 		events := pending
 		pending = nil
 		mu.Unlock()
@@ -284,24 +293,38 @@ func Attach(src Source, opts Options) (stop func()) {
 		for _, e := range alerts {
 			lines = append(lines, describe(e))
 		}
-		names := func(es []event) string {
-			n := make([]string, len(es))
-			for i, e := range es {
-				n[i] = e.name
+		names := func(es []event) (int, string) {
+			seen := map[string]bool{}
+			var n []string
+			for _, e := range es {
+				if !seen[e.name] {
+					seen[e.name] = true
+					n = append(n, e.name)
+				}
 			}
-			return strings.Join(n, ", ")
+			return len(n), strings.Join(n, ", ")
 		}
 		switch {
 		case len(downs) == 1:
 			lines = append(lines, describe(downs[0]))
 		case len(downs) > 1:
-			lines = append(lines, fmt.Sprintf("✖  %d services down: %s", len(downs), names(downs)))
+			cnt, joined := names(downs)
+			if cnt == 1 {
+				lines = append(lines, describe(downs[len(downs)-1]))
+			} else {
+				lines = append(lines, fmt.Sprintf("✖  %d services down: %s", cnt, joined))
+			}
 		}
 		switch {
 		case len(ups) == 1:
 			lines = append(lines, describe(ups[0]))
 		case len(ups) > 1:
-			lines = append(lines, fmt.Sprintf("✔  %d services recovered: %s", len(ups), names(ups)))
+			cnt, joined := names(ups)
+			if cnt == 1 {
+				lines = append(lines, describe(ups[len(ups)-1]))
+			} else {
+				lines = append(lines, fmt.Sprintf("✔  %d services recovered: %s", cnt, joined))
+			}
 		}
 		urgent := len(downs) > 0
 		for _, e := range alerts {
@@ -314,7 +337,7 @@ func Attach(src Source, opts Options) (stop func()) {
 
 	// requires mu
 	arm := func() {
-		if timer == nil {
+		if !stopped && timer == nil {
 			timer = time.AfterFunc(time.Duration(groupMs)*time.Millisecond, flush)
 		}
 	}
@@ -372,17 +395,17 @@ func Attach(src Source, opts Options) (stop func()) {
 		default:
 			return
 		}
+		if k == kRecovered {
+			delete(down, name)
+		} else {
+			down[name] = true
+		}
 		key := name + ":" + string(k)
 		at := now()
 		if p, ok := sent[key]; ok && at-p < throttleMs {
 			return
 		}
 		sent[key] = at
-		if k == kRecovered {
-			delete(down, name)
-		} else {
-			down[name] = true
-		}
 		detail := v.Error
 		if k == kUnhealthy {
 			detail = v.Health
@@ -395,9 +418,14 @@ func Attach(src Source, opts Options) (stop func()) {
 	return func() {
 		cancel()
 		mu.Lock()
+		stopped = true
+		pending = nil
 		if timer != nil {
 			timer.Stop()
+			timer = nil
 		}
 		mu.Unlock()
+		flushMu.Lock()
+		flushMu.Unlock()
 	}
 }
