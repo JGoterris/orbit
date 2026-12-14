@@ -533,7 +533,7 @@ func (s *Supervisor) Init() error {
 			if svc.Type == config.TypeProcess && !hasEntry {
 				return
 			}
-			r := s.makeRunner(name, nil)
+			r := s.makeRunner(name, svc, nil)
 			var savedPtr *state.SavedService
 			if hasEntry {
 				savedPtr = &entry

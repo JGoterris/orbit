@@ -205,7 +205,7 @@ func (s *Supervisor) Start(name string) bool {
 		}
 	}
 
-	r := s.makeRunner(name, env)
+	r := s.makeRunner(name, svc, env)
 	s.mu.Lock()
 	if rt.gen != gen || s.disposed {
 		s.mu.Unlock()
@@ -645,14 +645,15 @@ func (s *Supervisor) runPostStart(name string, gen int) {
 	}
 }
 
-func (s *Supervisor) makeRunner(name string, env map[string]string) runner.Runner {
+func (s *Supervisor) makeRunner(name string, svc *config.ServiceConfig, env map[string]string) runner.Runner {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.newRunnerLocked(name, env)
+	return s.newRunnerLocked(name, svc, env)
 }
 
-func (s *Supervisor) newRunnerLocked(name string, env map[string]string) runner.Runner {
-	svc := s.cfg.Services[name]
+// newRunnerLocked builds the runner from the service config the caller already holds: a reload may remove
+// the service from s.cfg while a start is in flight, and that start must not dereference a missing entry.
+func (s *Supervisor) newRunnerLocked(name string, svc *config.ServiceConfig, env map[string]string) runner.Runner {
 	if env != nil {
 		c := *svc
 		c.Env = env

@@ -293,6 +293,7 @@ func (w *FileWatcher) Close() {
 	}
 	// wait for any in-flight fire() callback to finish so OnTrigger never runs after Close returns
 	w.fireMu.Lock()
+	//lint:ignore SA2001 the empty critical section is a deliberate barrier
 	w.fireMu.Unlock()
 	if notify && w.hooks.OnPending != nil {
 		w.hooks.OnPending(false)

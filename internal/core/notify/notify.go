@@ -431,7 +431,9 @@ func Attach(src Source, opts Options) (stop func()) {
 			timer = nil
 		}
 		mu.Unlock()
+		// barrier: wait for an in-flight flush to finish so no notification is sent after stop returns
 		flushMu.Lock()
+		//lint:ignore SA2001 the empty critical section is a deliberate barrier
 		flushMu.Unlock()
 	}
 }

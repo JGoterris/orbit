@@ -25,7 +25,7 @@ func (s *Supervisor) checkExternal(name string) bool {
 	needInit := rt.runner == nil
 	if needInit {
 		// not being monitored yet (Init did not run)
-		rt.runner = s.newRunnerLocked(name, nil)
+		rt.runner = s.newRunnerLocked(name, svc, nil)
 		rt.adopted = true
 		rt.gen++
 	}

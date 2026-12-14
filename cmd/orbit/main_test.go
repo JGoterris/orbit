@@ -16,19 +16,31 @@ func captureRun(t *testing.T, args []string) (stdout, stderr string, code int) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	oldOut, oldErr := os.Stdout, os.Stderr
-	ro, wo, _ := os.Pipe()
-	re, we, _ := os.Pipe()
+	ro, wo, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	re, we, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// drain both pipes while run writes: a pipe buffer is only 4 KiB on Windows, and --help is larger
+	drain := func(r *os.File) <-chan string {
+		ch := make(chan string, 1)
+		go func() {
+			b, _ := io.ReadAll(r)
+			r.Close()
+			ch <- string(b)
+		}()
+		return ch
+	}
+	outCh, errCh := drain(ro), drain(re)
 	os.Stdout, os.Stderr = wo, we
 	code = run(args)
+	os.Stdout, os.Stderr = oldOut, oldErr
 	wo.Close()
 	we.Close()
-	os.Stdout, os.Stderr = oldOut, oldErr
-
-	bo, _ := io.ReadAll(ro)
-	be, _ := io.ReadAll(re)
-	ro.Close()
-	re.Close()
-	return string(bo), string(be), code
+	return <-outCh, <-errCh, code
 }
 
 func TestRunVersionHelpAndUsageErrors(t *testing.T) {
