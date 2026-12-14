@@ -185,4 +185,30 @@ func TestFind(t *testing.T) {
 	if _, err := Find("x", nil); err == nil || !strings.Contains(err.Error(), "orbit projects") {
 		t.Errorf("empty registry: %v", err)
 	}
+	for _, blank := range []string{"", "   "} {
+		if _, err := Find(blank, list); err == nil {
+			t.Errorf("Find(%q) should fail", blank)
+		}
+	}
+}
+
+func TestCompletePathDoesNotMangleHomePrefixSibling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path assumptions")
+	}
+	base := t.TempDir()
+	fakeHome := filepath.Join(base, "al")
+	sibling := filepath.Join(base, "alice")
+	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sibling, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	got := CompletePath(filepath.Join(sibling, "pr"), "")
+	want := filepath.Join(sibling, "proj") + "/"
+	if got != want {
+		t.Fatalf("CompletePath(%q) = %q, want %q", filepath.Join(sibling, "pr"), got, want)
+	}
 }

@@ -53,6 +53,16 @@ func (t *Terminal) Write(p []byte) (int, error) {
 	return t.emu.Write(p)
 }
 
+// Paste feeds pasted text through the emulator so bracketed paste escapes are only emitted when the program enabled mode 2004.
+func (t *Terminal) Paste(text string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	t.emu.Paste(text)
+}
+
 func (t *Terminal) Resize(cols, rows int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

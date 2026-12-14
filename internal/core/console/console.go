@@ -59,7 +59,7 @@ type ResolveOptions struct {
 
 // Resolve is what the console of a service runs, without needing a pseudo-terminal: see Command.
 func Resolve(svc *config.ServiceConfig, st ServiceState, o ResolveOptions) (Spec, error) {
-	if svc.Type == config.TypeProcess || svc.Type == config.TypeExternal {
+	if svc.Type == config.TypeProcess || svc.Type == config.TypeExternal || !config.IsCoreType(svc.Type) {
 		env, err := config.ReadEnvFiles(svc.EnvFiles)
 		if err != nil {
 			return Spec{}, err

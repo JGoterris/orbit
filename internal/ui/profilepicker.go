@@ -11,6 +11,7 @@ import (
 
 // profilesLoadedMsg: the configuration the chosen set of profiles gives, ready to be offered.
 type profilesLoadedMsg struct {
+	gen int
 	cfg *config.OrbitConfig
 	err error
 }
@@ -70,10 +71,10 @@ func (m *Model) keyInProfiles(k tea.KeyMsg) tea.Cmd {
 		if slices.Equal(names, m.sup.Config().Profiles) {
 			return m.notify("profiles unchanged", theme.Active().Muted)
 		}
-		load := m.opts.LoadProfiles
+		load, gen := m.opts.LoadProfiles, m.gen
 		return func() tea.Msg {
 			cfg, err := load(names)
-			return profilesLoadedMsg{cfg: cfg, err: err}
+			return profilesLoadedMsg{gen: gen, cfg: cfg, err: err}
 		}
 	}
 	return nil

@@ -347,8 +347,8 @@ func asEnv(v any, path string) map[string]string {
 			s, _ := asString(e, fmt.Sprintf("%s[%d]", path, i))
 			if k, val, found := strings.Cut(s, "="); found {
 				out[k] = val
-			} else {
-				out[s] = os.Getenv(s)
+			} else if val, ok := os.LookupEnv(s); ok {
+				out[s] = val
 			}
 		}
 		return out

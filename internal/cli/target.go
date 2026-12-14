@@ -20,10 +20,13 @@ type Target struct {
 	Running *config.OrbitConfig
 }
 
-// ResolveProject finds what `-p <query>` names: an orbit that is running (by name, path or name fragment), then a
-// remembered project, then any existing folder.
+// ResolveProject finds what `-p <query>` names: exact name or path (running then remembered), then an existing
+// folder, then a substring match (running then remembered).
 func ResolveProject(query string) (Target, error) {
 	q := strings.TrimSpace(query)
+	if q == "" {
+		return Target{}, fmt.Errorf("project name or path is required")
+	}
 	var live []ipc.RunningOrbit
 	for _, o := range ipc.Running() {
 		if o.Config != nil {
@@ -31,31 +34,50 @@ func ResolveProject(query string) (Target, error) {
 		}
 	}
 	path := projects.ExpandPath(q, "")
-	for _, match := range []func(c *config.OrbitConfig) bool{
-		func(c *config.OrbitConfig) bool { return c.Name == q },
-		func(c *config.OrbitConfig) bool { return c.Root == path },
-		func(c *config.OrbitConfig) bool { return strings.Contains(strings.ToLower(c.Name), strings.ToLower(q)) },
-	} {
+	matchLive := func(fn func(c *config.OrbitConfig) bool) (Target, bool, error) {
 		var hits []*config.OrbitConfig
 		for _, o := range live {
-			if match(o.Config) {
+			if fn(o.Config) {
 				hits = append(hits, o.Config)
 			}
 		}
 		switch len(hits) {
 		case 0:
+			return Target{}, false, nil
 		case 1:
-			return Target{Root: hits[0].Root, Name: hits[0].Name, Running: hits[0]}, nil
+			return Target{Root: hits[0].Root, Name: hits[0].Name, Running: hits[0]}, true, nil
 		default:
 			paths := make([]string, len(hits))
 			for i, c := range hits {
 				paths[i] = c.Root
 			}
-			return Target{}, fmt.Errorf("several running projects match %q: %s (use the path)", q, strings.Join(paths, ", "))
+			return Target{}, true, fmt.Errorf("several running projects match %q: %s (use the path)", q, strings.Join(paths, ", "))
 		}
 	}
-	entry, err := projects.Find(q, projects.Read())
-	if err == nil {
+	// 1. Exact running name or root path
+	for _, fn := range []func(c *config.OrbitConfig) bool{
+		func(c *config.OrbitConfig) bool { return c.Name == q },
+		func(c *config.OrbitConfig) bool { return c.Root == path },
+	} {
+		if t, hit, err := matchLive(fn); hit {
+			return t, err
+		}
+	}
+	// 2. Exact remembered name or path (before falling back to partial running names)
+	remembered := projects.Read()
+	for _, p := range remembered {
+		if p.Name == q || p.Path == path {
+			return Target{Root: p.Path, Name: p.Name}, nil
+		}
+	}
+	// 3. Partial running name
+	if t, hit, err := matchLive(func(c *config.OrbitConfig) bool {
+		return strings.Contains(strings.ToLower(c.Name), strings.ToLower(q))
+	}); hit {
+		return t, err
+	}
+	// 4. Fuzzy remembered project or existing directory
+	if entry, err := projects.Find(q, remembered); err == nil {
 		return Target{Root: entry.Path, Name: entry.Name}, nil
 	}
 	if st, serr := os.Stat(path); serr == nil && st.IsDir() {

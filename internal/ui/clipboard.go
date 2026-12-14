@@ -6,7 +6,29 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 )
+
+// syncTTY serializes writes to the terminal so OSC 52 clipboard sequences never interleave with Bubble Tea frames.
+// Embedding *os.File keeps term.File / termenv.File detection intact.
+type syncTTY struct {
+	*os.File
+	mu sync.Mutex
+}
+
+func (s *syncTTY) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.File.Write(p)
+}
+
+func (s *syncTTY) WriteString(str string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.File.WriteString(str)
+}
+
+var ttyOut = &syncTTY{File: os.Stdout}
 
 // copyResult is the outcome of a copy to the system clipboard.
 type copyResult struct {
@@ -27,7 +49,7 @@ var clipboardTools = [][]string{
 // osc52 asks the terminal to put text in the clipboard; it also works over ssh and in WSL.
 func osc52(text string) bool {
 	seq := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
-	_, err := os.Stdout.WriteString(seq)
+	_, err := ttyOut.WriteString(seq)
 	return err == nil
 }
 

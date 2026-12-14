@@ -48,12 +48,14 @@ func RunList(cfg *config.OrbitConfig) int {
 			runs = strings.Join(strings.Fields(s.Cmd), " ")
 		case config.TypeDocker:
 			runs = s.Image
-		default:
+		case config.TypeCompose:
 			rel, err := filepath.Rel(cfg.Root, s.ComposeFile)
 			if err != nil {
 				rel = s.ComposeFile
 			}
 			runs = rel + "#" + s.ComposeService
+		default:
+			runs = string(s.Type) + " (plugin)"
 		}
 		rows = append(rows, []string{s.Name, string(s.Type), port, strconv.Itoa(lv[s.Name]), strings.Join(s.DependsOn, ", "), runs})
 	}

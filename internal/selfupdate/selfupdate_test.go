@@ -164,3 +164,41 @@ func TestLatestAndCache(t *testing.T) {
 		t.Fatalf("a fresh cache asked again: hits=%d", hits)
 	}
 }
+
+func TestParseRejectsMaliciousSuffixAndExtractRejectsOversized(t *testing.T) {
+	for _, bad := range []string{"1.2.3-../../evil", "1.2.3-a/b", "1.2.3-a?x=1", "1.2.3+a#b", "1.2.3-", "1.2.3+"} {
+		if _, _, ok := parse(bad); ok {
+			t.Errorf("parse(%q) should fail", bad)
+		}
+	}
+	if err := ReplaceBinary(context.Background(), "1.2.3-../../evil", filepath.Join(t.TempDir(), "orbit")); err == nil {
+		t.Fatal("ReplaceBinary should reject malformed version")
+	}
+
+	oldMax := maxExtract
+	maxExtract = 16
+	t.Cleanup(func() { maxExtract = oldMax })
+
+	payload := bytes.Repeat([]byte("A"), 32)
+	// tar.gz oversized
+	var tbuf bytes.Buffer
+	gz := gzip.NewWriter(&tbuf)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "orbit", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg})
+	_, _ = tw.Write(payload)
+	tw.Close()
+	gz.Close()
+	if _, err := extract(tbuf.Bytes(), "orbit.tar.gz", "orbit"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("tar extract oversized err = %v", err)
+	}
+
+	// zip oversized
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	w, _ := zw.Create("orbit.exe")
+	_, _ = w.Write(payload)
+	zw.Close()
+	if _, err := extract(zbuf.Bytes(), "orbit.zip", "orbit.exe"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("zip extract oversized err = %v", err)
+	}
+}

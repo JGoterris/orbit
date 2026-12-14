@@ -113,20 +113,23 @@ func newGitState() *gitState {
 // ---------------------------------------------------------------- messages
 
 type gitDiffMsg struct {
+	gen   int
 	key   string
 	token int
 	patch string
 }
 type gitOpMsg struct {
+	gen   int
 	label string
 	ok    string
 	res   git.OpResult
 }
 type gitBatchMsg struct {
+	gen        int
 	verb, done string
 	results    []git.RepoResult
 }
-type gitRefreshedMsg struct{}
+type gitRefreshedMsg struct{ gen int }
 type lazygitDoneMsg struct{ err error }
 
 // ---------------------------------------------------------------- state access
@@ -319,7 +322,8 @@ func (m *Model) gitSync() tea.Cmd {
 		g.scroll, g.hunkIdx = 0, 0
 		return nil
 	}
-	return func() tea.Msg { return gitDiffMsg{key: t.key, token: token, patch: t.load()} }
+	gen := m.gen
+	return func() tea.Msg { return gitDiffMsg{gen: gen, key: t.key, token: token, patch: t.load()} }
 }
 
 func (m *Model) gitOnDiff(msg gitDiffMsg) {
@@ -344,6 +348,7 @@ func (m *Model) gitRefresh(all bool) tea.Cmd {
 	g := m.gs()
 	entries := g.entries
 	cur, _ := g.current()
+	gen := m.gen
 	return func() tea.Msg {
 		if all {
 			var wg sync.WaitGroup
@@ -355,7 +360,7 @@ func (m *Model) gitRefresh(all bool) tea.Cmd {
 		} else if cur.Repo != nil {
 			cur.Repo.Refresh("all")
 		}
-		return gitRefreshedMsg{}
+		return gitRefreshedMsg{gen: gen}
 	}
 }
 
@@ -403,10 +408,11 @@ func (m *Model) gitAct(label string, run func() git.OpResult, ok string) tea.Cmd
 	if !g.busy.CompareAndSwap(false, true) {
 		return m.notify("another git operation is still running", theme.Active().Yellow)
 	}
+	gen := m.gen
 	return func() tea.Msg {
 		defer g.busy.Store(false)
 		res := entry.Repo.Run(run)
-		return gitOpMsg{label: label, ok: ok, res: res}
+		return gitOpMsg{gen: gen, label: label, ok: ok, res: res}
 	}
 }
 
@@ -415,9 +421,10 @@ func (m *Model) gitBatch(verb, done string, on []git.Entry, op func(git.Entry) g
 	if !g.busy.CompareAndSwap(false, true) {
 		return m.notify("another git operation is still running", theme.Active().Yellow)
 	}
+	gen := m.gen
 	return func() tea.Msg {
 		defer g.busy.Store(false)
-		return gitBatchMsg{verb: verb, done: done, results: git.RunOnRepos(on, op)}
+		return gitBatchMsg{gen: gen, verb: verb, done: done, results: git.RunOnRepos(on, op)}
 	}
 }
 
@@ -463,6 +470,10 @@ func (m *Model) gitTargets() []git.Entry {
 		if g.marked[e.Repo.Root] {
 			out = append(out, e)
 		}
+	}
+	if len(out) == 0 {
+		g.marked = map[string]bool{}
+		return g.entries
 	}
 	return out
 }
@@ -669,18 +680,22 @@ func (m *Model) gitKeys(k tea.KeyMsg) (cmd tea.Cmd, handled bool) {
 		case "G", "end":
 			g.scroll = 1 << 30
 		case "]", "[":
-			if len(g.rows.hunks) == 0 {
+			r := g.rows
+			if g.split {
+				r = splitRowsRef(buildSplit(g.rows))
+			}
+			if len(r.hunks) == 0 {
 				return nil, true
 			}
-			top := m.gitTop()
-			cur := currentHunk(g.rows, g.hunkIdx, top, page)
+			top := min(g.scroll, max(0, len(r.rows)-page))
+			cur := currentHunk(r, g.hunkIdx, top, page)
 			d := 1
 			if s == "[" {
 				d = -1
 			}
-			next := max(0, min(len(g.rows.hunks)-1, cur+d))
+			next := max(0, min(len(r.hunks)-1, cur+d))
 			g.hunkIdx = next
-			g.scroll = revealHunk(g.rows, next, top, page)
+			g.scroll = revealHunk(r, next, top, page)
 		case "s":
 			g.split = !g.split
 			g.scroll = 0
@@ -703,6 +718,7 @@ func (m *Model) gitKeys(k tea.KeyMsg) (cmd tea.Cmd, handled bool) {
 		}
 		return nil, true
 	case paneRepos:
+		prev := g.index
 		switch {
 		case down:
 			g.index = min(n-1, g.index+1)
@@ -729,10 +745,13 @@ func (m *Model) gitKeys(k tea.KeyMsg) (cmd tea.Cmd, handled bool) {
 			}
 		case s == "enter":
 			m.focus = paneChanges
+			g.lastList = paneChanges
 		default:
 			return nil, false
 		}
-		g.sel = map[pane]int{}
+		if g.index != prev {
+			g.sel = map[pane]int{}
+		}
 		return nil, true
 	case paneGitLog:
 		cnt := len(v.cmds)
@@ -762,6 +781,7 @@ func (m *Model) gitKeys(k tea.KeyMsg) (cmd tea.Cmd, handled bool) {
 	if !isGitList(m.focus) {
 		return nil, false
 	}
+	g.lastList = m.focus
 
 	lens := map[pane]int{paneChanges: len(v.tree), paneBranches: len(v.snap.Branches), paneCommits: len(v.snap.Commits), paneStash: len(v.snap.Stashes)}
 	move := func(to int) { g.sel[m.focus] = max(0, min(lens[m.focus]-1, to)) }

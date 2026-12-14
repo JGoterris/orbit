@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -105,7 +106,7 @@ func newMCPServer(opts config.LoadOptions) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "restart",
 		Title:       "Restart services",
-		Description: "Restart services or groups (of a group, the members that run) and wait until they are ready; the ones that are not running are started.",
+		Description: "Restart services or groups (starting any that are not running) and wait until they are ready.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true), OpenWorldHint: boolPtr(false)},
 	}, s.restart)
 	mcp.AddTool(server, &mcp.Tool{
@@ -143,7 +144,13 @@ func (s *mcpServer) load(project string) (*config.OrbitConfig, error) {
 		}
 		return cfg, nil
 	}
-	if running := RunningAt(opts.Dir); running != nil && opts.File == "" {
+	from := opts.Dir
+	if opts.File != "" {
+		if abs, aerr := filepath.Abs(opts.File); aerr == nil {
+			from = filepath.Dir(abs)
+		}
+	}
+	if running := RunningAt(from); running != nil {
 		return running, nil
 	}
 	if strings.Contains(err.Error(), "no orbit.yaml") {
@@ -483,14 +490,14 @@ func storedLogs(ctx context.Context, cfg *config.OrbitConfig, targets []string, 
 		case config.TypeExternal:
 		case config.TypeProcess:
 			files := state.Files(dir, name)
-			errl := logs.ReadTail(files.Err, n, 0)
-			for _, l := range logs.ReadTail(files.Out, n-len(errl), 0) {
+			outl, errl := readBalancedProcessLogs(files, n)
+			for _, l := range outl {
 				add(name, logs.Stdout, l)
 			}
 			for _, l := range errl {
 				add(name, logs.Stderr, l)
 			}
-		default:
+		case config.TypeDocker, config.TypeCompose:
 			argv := []string{"docker", "logs", "--tail", fmt.Sprint(n), runner.ContainerName(cfg.Scope(), name)}
 			if svc.Type != config.TypeDocker {
 				argv = []string{"docker", "compose", "-f", svc.ComposeFile}
@@ -513,17 +520,23 @@ func storedLogs(ctx context.Context, cfg *config.OrbitConfig, targets []string, 
 					add(name, logs.Stderr, l)
 				}
 			}
+		default:
+			// plugin service types do not store docker/file logs offline
 		}
 	}
 	return out
 }
 
-// keepTail cuts s to its last max bytes, at a line start, saying so.
+// keepTail cuts s to its last max bytes, at a line start (or UTF-8 rune boundary), saying so.
 func keepTail(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	cut := s[len(s)-max:]
+	start := len(s) - max
+	for start < len(s) && (s[start]&0xC0) == 0x80 {
+		start++
+	}
+	cut := s[start:]
 	if i := strings.IndexByte(cut, '\n'); i >= 0 {
 		cut = cut[i+1:]
 	}
@@ -549,7 +562,7 @@ type mcpControl struct {
 	Services      []mcpServiceState `json:"services"`
 }
 
-func (s *mcpServer) start(_ context.Context, _ *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpControl, error) {
+func (s *mcpServer) start(ctx context.Context, _ *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpControl, error) {
 	cfg, err := s.load(in.Project)
 	if err != nil {
 		return nil, mcpControl{}, err
@@ -571,9 +584,9 @@ func (s *mcpServer) start(_ context.Context, _ *mcp.CallToolRequest, in mcpServi
 		OK bool `json:"ok"`
 	}
 	if len(in.Services) > 0 {
-		err = client.Call(ipc.MethodStart, map[string]any{"services": in.Services}, &res)
+		err = client.CallContext(ctx, ipc.MethodStart, map[string]any{"services": in.Services}, &res)
 	} else {
-		err = client.Call(ipc.MethodStartAll, nil, &res)
+		err = client.CallContext(ctx, ipc.MethodStartAll, nil, &res)
 	}
 	if err != nil {
 		return nil, mcpControl{}, err
@@ -591,7 +604,7 @@ func (s *mcpServer) start(_ context.Context, _ *mcp.CallToolRequest, in mcpServi
 	return nil, out, nil
 }
 
-func (s *mcpServer) stop(_ context.Context, _ *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpControl, error) {
+func (s *mcpServer) stop(ctx context.Context, _ *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpControl, error) {
 	cfg, err := s.load(in.Project)
 	if err != nil {
 		return nil, mcpControl{}, err
@@ -608,9 +621,9 @@ func (s *mcpServer) stop(_ context.Context, _ *mcp.CallToolRequest, in mcpServic
 	}
 	defer client.Close()
 	if len(in.Services) > 0 {
-		err = client.Call(ipc.MethodStop, map[string]any{"services": in.Services}, nil)
+		err = client.CallContext(ctx, ipc.MethodStop, map[string]any{"services": in.Services}, nil)
 	} else {
-		err = client.Call(ipc.MethodStopAll, nil, nil)
+		err = client.CallContext(ctx, ipc.MethodStopAll, nil, nil)
 	}
 	if err != nil {
 		return nil, mcpControl{}, err
@@ -622,7 +635,7 @@ func (s *mcpServer) stop(_ context.Context, _ *mcp.CallToolRequest, in mcpServic
 	return nil, mcpControl{OK: true, Message: "stopped: " + label, Services: snapshot(client, known, in.Services)}, nil
 }
 
-func (s *mcpServer) restart(_ context.Context, _ *mcp.CallToolRequest, in mcpRestartIn) (*mcp.CallToolResult, mcpControl, error) {
+func (s *mcpServer) restart(ctx context.Context, _ *mcp.CallToolRequest, in mcpRestartIn) (*mcp.CallToolResult, mcpControl, error) {
 	if len(in.Services) == 0 {
 		return nil, mcpControl{}, errors.New("restart needs at least one service or group")
 	}
@@ -646,7 +659,7 @@ func (s *mcpServer) restart(_ context.Context, _ *mcp.CallToolRequest, in mcpRes
 		OK       bool     `json:"ok"`
 		Services []string `json:"services"`
 	}
-	if err := client.Call(ipc.MethodRestart, map[string]any{"services": in.Services}, &res); err != nil {
+	if err := client.CallContext(ctx, ipc.MethodRestart, map[string]any{"services": in.Services}, &res); err != nil {
 		return nil, mcpControl{}, err
 	}
 	// what was not running is started: after a restart, the services run
@@ -665,7 +678,7 @@ func (s *mcpServer) restart(_ context.Context, _ *mcp.CallToolRequest, in mcpRes
 		var startRes struct {
 			OK bool `json:"ok"`
 		}
-		if err := client.Call(ipc.MethodStart, map[string]any{"services": down}, &startRes); err != nil {
+		if err := client.CallContext(ctx, ipc.MethodStart, map[string]any{"services": down}, &startRes); err != nil {
 			return nil, mcpControl{}, err
 		}
 		ok = ok && startRes.OK
@@ -729,7 +742,7 @@ func (s *mcpServer) runTask(ctx context.Context, _ *mcp.CallToolRequest, in mcpT
 		var res struct {
 			OK bool `json:"ok"`
 		}
-		err = client.Call(ipc.MethodStart, map[string]any{"services": task.DependsOn}, &res)
+		err = client.CallContext(ctx, ipc.MethodStart, map[string]any{"services": task.DependsOn}, &res)
 		client.Close()
 		if err != nil {
 			return nil, mcpTaskOut{}, err
@@ -778,7 +791,7 @@ type mcpReload struct {
 	Changes []string `json:"changes"`
 }
 
-func (s *mcpServer) reload(_ context.Context, _ *mcp.CallToolRequest, in mcpProjectIn) (*mcp.CallToolResult, mcpReload, error) {
+func (s *mcpServer) reload(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectIn) (*mcp.CallToolResult, mcpReload, error) {
 	cfg, err := s.load(in.Project)
 	if err != nil {
 		return nil, mcpReload{}, err
@@ -791,7 +804,7 @@ func (s *mcpServer) reload(_ context.Context, _ *mcp.CallToolRequest, in mcpProj
 	var res struct {
 		Diff config.ConfigDiff `json:"diff"`
 	}
-	if err := client.Call(ipc.MethodReload, nil, &res); err != nil {
+	if err := client.CallContext(ctx, ipc.MethodReload, nil, &res); err != nil {
 		return nil, mcpReload{}, err
 	}
 	changes := res.Diff.Describe()

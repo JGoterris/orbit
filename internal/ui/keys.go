@@ -1,8 +1,17 @@
 package ui
 
 import (
+	"fmt"
+
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func csiDir(dir byte, mod int) []byte {
+	if mod <= 1 {
+		return []byte{'\x1b', '[', dir}
+	}
+	return []byte(fmt.Sprintf("\x1b[1;%d%c", mod, dir))
+}
 
 // keyBytes translates a key press into what a terminal program expects on its stdin.
 func keyBytes(k tea.KeyMsg) []byte {
@@ -11,6 +20,12 @@ func keyBytes(k tea.KeyMsg) []byte {
 			return append([]byte{0x1b}, b...)
 		}
 		return b
+	}
+	altMod := func(base int) int {
+		if k.Alt {
+			return base + 2
+		}
+		return base
 	}
 	switch k.Type {
 	case tea.KeyRunes:
@@ -26,25 +41,68 @@ func keyBytes(k tea.KeyMsg) []byte {
 	case tea.KeyBackspace:
 		return prefix([]byte{0x7f})
 	case tea.KeyDelete:
+		if k.Alt {
+			return []byte("\x1b[3;3~")
+		}
 		return []byte("\x1b[3~")
 	case tea.KeyEsc:
 		return []byte{0x1b}
 	case tea.KeyUp:
-		return []byte("\x1b[A")
+		return csiDir('A', altMod(1))
 	case tea.KeyDown:
-		return []byte("\x1b[B")
+		return csiDir('B', altMod(1))
 	case tea.KeyRight:
-		return []byte("\x1b[C")
+		return csiDir('C', altMod(1))
 	case tea.KeyLeft:
-		return []byte("\x1b[D")
+		return csiDir('D', altMod(1))
 	case tea.KeyHome:
-		return []byte("\x1b[H")
+		return csiDir('H', altMod(1))
 	case tea.KeyEnd:
-		return []byte("\x1b[F")
+		return csiDir('F', altMod(1))
+	case tea.KeyShiftUp:
+		return csiDir('A', altMod(2))
+	case tea.KeyShiftDown:
+		return csiDir('B', altMod(2))
+	case tea.KeyShiftRight:
+		return csiDir('C', altMod(2))
+	case tea.KeyShiftLeft:
+		return csiDir('D', altMod(2))
+	case tea.KeyShiftHome:
+		return csiDir('H', altMod(2))
+	case tea.KeyShiftEnd:
+		return csiDir('F', altMod(2))
+	case tea.KeyCtrlUp:
+		return csiDir('A', altMod(5))
+	case tea.KeyCtrlDown:
+		return csiDir('B', altMod(5))
+	case tea.KeyCtrlRight:
+		return csiDir('C', altMod(5))
+	case tea.KeyCtrlLeft:
+		return csiDir('D', altMod(5))
+	case tea.KeyCtrlHome:
+		return csiDir('H', altMod(5))
+	case tea.KeyCtrlEnd:
+		return csiDir('F', altMod(5))
+	case tea.KeyCtrlShiftUp:
+		return csiDir('A', altMod(6))
+	case tea.KeyCtrlShiftDown:
+		return csiDir('B', altMod(6))
+	case tea.KeyCtrlShiftRight:
+		return csiDir('C', altMod(6))
+	case tea.KeyCtrlShiftLeft:
+		return csiDir('D', altMod(6))
+	case tea.KeyCtrlShiftHome:
+		return csiDir('H', altMod(6))
+	case tea.KeyCtrlShiftEnd:
+		return csiDir('F', altMod(6))
 	case tea.KeyPgUp:
 		return []byte("\x1b[5~")
 	case tea.KeyPgDown:
 		return []byte("\x1b[6~")
+	case tea.KeyCtrlPgUp:
+		return []byte("\x1b[5;5~")
+	case tea.KeyCtrlPgDown:
+		return []byte("\x1b[6;5~")
 	case tea.KeyInsert:
 		return []byte("\x1b[2~")
 	case tea.KeyF1:

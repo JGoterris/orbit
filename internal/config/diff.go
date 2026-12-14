@@ -117,7 +117,7 @@ func DiffConfig(prev, next *OrbitConfig) ConfigDiff {
 	d.Groups = stableJSON(normGroups(prev.Groups)) != stableJSON(normGroups(next.Groups))
 	d.Tasks = (len(prev.Tasks) > 0 || len(next.Tasks) > 0) && stableJSON(prev.Tasks) != stableJSON(next.Tasks)
 	d.Plugins = (len(prev.Plugins) > 0 || len(next.Plugins) > 0) && stableJSON(prev.Plugins) != stableJSON(next.Plugins)
-	if d.Profiles = !slices.Equal(prev.Profiles, next.Profiles); d.Profiles {
+	if d.Profiles = !slices.Equal(prev.Profiles, next.Profiles) || stableJSON(prev.AvailableProfiles) != stableJSON(next.AvailableProfiles); d.Profiles {
 		d.ActiveProfiles = next.Profiles
 	}
 	if prev.Name != next.Name {

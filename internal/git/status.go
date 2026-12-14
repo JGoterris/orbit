@@ -14,6 +14,9 @@ import (
 // FindRoot is the nearest ancestor of dir (inclusive) holding a `.git` entry (a directory, or a file for
 // worktrees and submodules); "" when there is none.
 func FindRoot(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
 	cur, err := filepath.Abs(dir)
 	if err != nil {
 		return ""
@@ -99,7 +102,7 @@ func ParseStatus(out string) Status {
 					st.Ahead, st.Behind = a, b
 				}
 			}
-		case r[0] == '?':
+		case r[0] == '?' && len(r) >= 2:
 			st.Files = append(st.Files, FileChange{Path: r[2:], X: '.', Y: '?', Kind: Untracked})
 		case r[0] == '1':
 			f := strings.SplitN(r, " ", 9)

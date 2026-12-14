@@ -179,3 +179,25 @@ func TestFitCountsTerminalCells(t *testing.T) {
 		t.Errorf("FitMid = %q", got)
 	}
 }
+
+func TestThemeDefensiveGuards(t *testing.T) {
+	if Sparkline([]float64{1, 2}, 0, 10) != "" || Sparkline([]float64{1, 2}, -3, 10) != "" {
+		t.Fatal("Sparkline with non-positive width must return empty string")
+	}
+	if AreaChart([]float64{1, 2}, 0, 2, 10) != nil || AreaChart([]float64{1, 2}, 5, 0, 10) != nil {
+		t.Fatal("AreaChart with non-positive dimensions must return nil")
+	}
+	if got := Mix("#123", "#ffffff", 0.5); got != "#123" {
+		t.Fatalf("Mix short hex = %q, want %q", got, "#123")
+	}
+	if got := StatusIcon("starting", -1, false); got == "" {
+		t.Fatal("StatusIcon negative tick returned empty string")
+	}
+	t.Cleanup(func() { Apply(Themes[DefaultName]) })
+	p := Themes[DefaultName]
+	p.Services = nil
+	Apply(p)
+	if got := ServiceColor("api", []string{"api"}); got != p.Text {
+		t.Fatalf("ServiceColor with empty Services = %q, want %q", got, p.Text)
+	}
+}

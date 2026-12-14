@@ -222,8 +222,13 @@ func run(args []string) int {
 		}
 		return 1
 	case "ctl":
-		if cfg, ok := loadClientAndRemember(); ok {
-			return cli.RunCtl(cfg, inv.Rest, opts.ProfilesSet)
+		isReload := len(inv.Rest) > 0 && inv.Rest[0] == "reload"
+		if isReload {
+			if cfg, ok := loadClientAndRemember(); ok {
+				return cli.RunCtl(cfg, inv.Rest, opts.ProfilesSet)
+			}
+		} else if cfg, ok := loadClient(); ok {
+			return cli.RunCtl(cfg, inv.Rest, false)
 		}
 		return 1
 	case "run":

@@ -217,9 +217,22 @@ func Upgrade(ctx context.Context, p *Plugin) (*Staged, error) {
 }
 
 func copyTree(src, dst string) error {
+	cleanDst := filepath.Clean(dst)
+	if resolved, err := filepath.EvalSymlinks(cleanDst); err == nil {
+		cleanDst = resolved
+	}
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if d.IsDir() {
+			cleanPath := filepath.Clean(path)
+			if resolved, err := filepath.EvalSymlinks(cleanPath); err == nil {
+				cleanPath = resolved
+			}
+			if cleanPath == cleanDst {
+				return filepath.SkipDir
+			}
 		}
 		rel, _ := filepath.Rel(src, path)
 		if rel == "." {
@@ -299,7 +312,7 @@ func apiGet(ctx context.Context, url string) ([]byte, int, error) {
 	}
 	req.Header.Set("User-Agent", "orbit")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if t := os.Getenv("GITHUB_TOKEN"); t != "" && strings.HasPrefix(url, apiBase) {
+	if t := os.Getenv("GITHUB_TOKEN"); t != "" && strings.HasPrefix(url, strings.TrimRight(apiBase, "/")+"/") {
 		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	client := &http.Client{Timeout: 2 * time.Minute}
@@ -425,8 +438,25 @@ func gitClone(ctx context.Context, owner, repo, ref, dest string) error {
 		}
 		return fmt.Errorf("git clone %s/%s: %s", owner, repo, msg)
 	}
-	os.RemoveAll(filepath.Join(dest, repo, ".git"))
+	repoDir := filepath.Join(dest, repo)
+	os.RemoveAll(filepath.Join(repoDir, ".git"))
+	if err := rejectSymlinks(repoDir); err != nil {
+		return err
+	}
 	return nil
+}
+
+func rejectSymlinks(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			rel, _ := filepath.Rel(root, path)
+			return fmt.Errorf("the repository contains a symlink %q, which is not allowed", rel)
+		}
+		return nil
+	})
 }
 
 func safeJoin(dest, name string) (string, error) {

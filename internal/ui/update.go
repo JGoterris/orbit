@@ -190,11 +190,20 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.tick++
 		return m, tea.Batch(tickEvery(250*time.Millisecond), m.afterRefresh(), m.pendingChanged(), m.gitTick(), m.pluginResized())
 	case gitDiffMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		m.gitOnDiff(msg)
 		return m, nil
 	case gitOpMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, tea.Batch(m.gitOnOp(msg), m.gitRefresh(false))
 	case gitBatchMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, m.gitOnBatch(msg)
 	case gitRefreshedMsg:
 		return m, nil
@@ -236,6 +245,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case reloadDoneMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		p := theme.Active()
 		if msg.err != nil {
 			return m, m.notify("orbit.yaml: "+msg.err.Error()+" (not applied)", p.Red)
@@ -262,13 +274,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.notify(text, p.Green)
 	case historyMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		if msg.name == m.selected && msg.rng == m.resRange {
 			m.history, m.historyFor, m.historyRng = msg.buckets, msg.name, msg.rng
 		}
 		return m, nil
 	case profilesLoadedMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, m.offerProfiles(msg)
 	case taskDepsMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		if !msg.ok {
 			return m, m.notify("task "+msg.name+": its services did not become ready", theme.Active().Red)
 		}
@@ -277,6 +298,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case consoleExitMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		delete(m.watchedConsoles, msg.session)
 		if strings.HasPrefix(msg.name, "task:") {
 			p := theme.Active()
 			name := strings.TrimPrefix(msg.name, "task:")
@@ -305,14 +330,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pluginUpdateMsg:
 		return m, m.onPluginUpdate(msg.u)
 	case pluginDataMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, m.onPluginData(msg)
 	case pluginSectionsMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		m.onPluginSections(msg)
 		return m, nil
 	case pluginOptionsMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		m.onPluginOptions(msg)
 		return m, nil
 	case pluginInvokedMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		return m, m.onPluginInvoked(msg)
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -355,7 +392,7 @@ func (m *Model) keyInMode(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		if k.Paste {
-			m.console.session.Write([]byte("\x1b[200~" + string(k.Runes) + "\x1b[201~"))
+			m.console.term.Paste(string(k.Runes))
 			return nil
 		}
 		if b := keyBytes(k); len(b) > 0 {
@@ -529,22 +566,23 @@ func (m *Model) keyInMode(k tea.KeyMsg) tea.Cmd {
 	if m.plug.filtering != nil {
 		return m.pluginFilterKeys(k)
 	}
-	if a := m.pluginActionForKey(s); a != nil {
-		return m.pluginRun(a, m.selected)
-	}
-	// a text prompt, a question or the diff's copy mode inside the Git view takes every key, except the way out
+	// a text prompt, a question, multi-repo prefix, or the diff's copy mode inside the Git view takes every key
+	// before plugin shortcuts or global keys, except ctrl+c
 	if m.view == "git" {
 		g := m.gs()
 		if g.selOn && m.focus != paneGitDiff {
 			g.selOn, g.selAnchor = false, -1 // the focus moved away (a click): the cursor goes with it
 		}
-		if g.prompt != nil || g.confirm != nil || g.selOn {
+		if g.prompt != nil || g.confirm != nil || g.selOn || g.multi {
 			if s == "ctrl+c" {
 				return m.requestQuit()
 			}
 			cmd, _ := m.gitKeys(k)
 			return cmd
 		}
+	}
+	if a := m.pluginActionForKey(s); a != nil {
+		return m.pluginRun(a, m.selected)
 	}
 	// `p` is pull in the Git view
 	if s == "p" && m.view != "git" {
@@ -591,6 +629,9 @@ func (m *Model) keyInMode(k tea.KeyMsg) tea.Cmd {
 			step = len(panes) - 1
 		}
 		m.focus = panes[(i+step)%len(panes)]
+		if m.view == "git" && isGitList(m.focus) {
+			m.gs().lastList = m.focus
+		}
 		return nil
 	case "z":
 		if m.pluginCloseItem() {
@@ -910,8 +951,14 @@ func (m *Model) keyInCopy(k tea.KeyMsg) tea.Cmd {
 
 // handleMouse: clicks select services, focus panels and switch views; the wheel scrolls.
 func (m *Model) handleMouse(e tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeConsole || m.mode == modeStopping {
+	if m.mode == modeConsole || m.mode == modeStopping || m.plug.filtering != nil {
 		return m, nil
+	}
+	if m.view == "git" {
+		g := m.gs()
+		if g.prompt != nil || g.confirm != nil || g.selOn || g.multi {
+			return m, nil
+		}
 	}
 	m.geo.mu.Lock()
 	g := m.geo.geoData
@@ -1112,6 +1159,7 @@ func (m *Model) switched(msg projectSwitchedMsg) (tea.Model, tea.Cmd) {
 	next := New(opts)
 	next.width, next.height = m.width, m.height
 	next.tick = m.tick
+	next.gen = m.gen + 1
 	var cmds []tea.Cmd
 	if msg.relaunch != nil {
 		next.reload = &reloadOffer{diff: msg.relaunch.Diff, cfg: msg.relaunch.Config}

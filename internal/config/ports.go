@@ -74,6 +74,14 @@ func PortFree(port int) bool {
 		}
 		l.Close()
 	}
+	if l, err := net.Listen("tcp6", "[::1]:"+strconv.Itoa(port)); err == nil {
+		l.Close()
+	} else if strings.Contains(strings.ToLower(err.Error()), "address already in use") || strings.Contains(strings.ToLower(err.Error()), "bind") {
+		// IPv6-only listener holds this port (ignore EAFNOSUPPORT / no IPv6 interface)
+		if !strings.Contains(strings.ToLower(err.Error()), "cannot assign") && !strings.Contains(strings.ToLower(err.Error()), "not supported") {
+			return false
+		}
+	}
 	return true
 }
 
@@ -93,11 +101,11 @@ var serviceRefAttrs = []string{"port", "url"}
 
 // portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in place. imported are the
 // services read from compose files. It returns the services whose port was chosen automatically.
-func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, root, project string, readOnly bool, check func(func()) bool) map[string]bool {
+func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, removed map[string]string, root, project string, readOnly bool, check func(func()) bool) map[string]bool {
 	raw := asRecord(doc.Get("services"), "services")
 	names := slices.Clone(raw.Keys())
 	for _, n := range importedOrder {
-		if !raw.Has(n) && !slices.Contains(names, n) {
+		if !raw.Has(n) && removed[n] == "" && !slices.Contains(names, n) {
 			names = append(names, n)
 		}
 	}
@@ -116,15 +124,22 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 				wanted = append(wanted, name)
 				continue
 			}
-			if n := toNumber(v); !math.IsNaN(n) && n == math.Trunc(n) && n > 0 && n <= 65535 {
-				ports[name] = int(n)
+			if _, isBool := v.(bool); !isBool {
+				if n := toNumber(v); !math.IsNaN(n) && n == math.Trunc(n) && n > 0 && n <= 65535 {
+					ports[name] = int(n)
+				}
 			}
 			// an invalid port is reported by parseService
 		} else if base := imported[name]; base != nil && base.Port != 0 {
 			ports[name] = base.Port
 		} else if rec != nil && rec.Has("ports") {
-			if list, ok := rec.Get("ports").([]any); ok {
-				for _, p := range list {
+			switch pv := rec.Get("ports").(type) {
+			case string:
+				if hp := hostPortOf(pv); hp != 0 {
+					ports[name] = hp
+				}
+			case []any:
+				for _, p := range pv {
 					if hp := hostPortOf(jsString(p)); hp != 0 {
 						ports[name] = hp
 						break

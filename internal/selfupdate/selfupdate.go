@@ -44,6 +44,9 @@ var (
 // maxDownload bounds what is read from the network (the archives are around 10 MB).
 const maxDownload = 200 << 20
 
+// maxExtract bounds the extracted binary size; a variable so tests can lower it.
+var maxExtract = maxDownload
+
 // Latest is the version (without the leading v) of the newest final release; pre-releases are not offered.
 func Latest(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/releases/latest", nil)
@@ -73,16 +76,38 @@ func Latest(ctx context.Context) (string, error) {
 	return v, nil
 }
 
-// parse reads X.Y.Z[-suffix]; ok is false for anything else ("dev" included).
+func validSemverSuffix(s string) bool {
+	if s == "" || strings.Contains(s, "..") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// parse reads X.Y.Z[-pre][+build]; ok is false for anything else ("dev" included).
 func parse(v string) (nums [3]int, pre string, ok bool) {
 	v = strings.TrimPrefix(v, "v")
-	core, pre, _ := strings.Cut(v, "-")
-	core, _, _ = strings.Cut(core, "+")
+	rest, build, hasBuild := strings.Cut(v, "+")
+	if hasBuild && !validSemverSuffix(build) {
+		return nums, "", false
+	}
+	core, pre, hasPre := strings.Cut(rest, "-")
+	if hasPre && !validSemverSuffix(pre) {
+		return nums, "", false
+	}
 	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
 		return nums, "", false
 	}
 	for i, p := range parts {
+		if p == "" {
+			return nums, "", false
+		}
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 0 {
 			return nums, "", false
@@ -199,7 +224,14 @@ func Update(ctx context.Context, in Install, exe, version string, stdout, stderr
 	case Rpm:
 		return "sudo dnf upgrade orbit", nil
 	case GoInstall:
-		return "", run(ctx, stdout, stderr, "go", "install", goPackage+"@latest")
+		ref := "latest"
+		if version != "" {
+			if _, _, ok := parse(version); !ok {
+				return "", fmt.Errorf("unexpected version %q", version)
+			}
+			ref = "v" + strings.TrimPrefix(version, "v")
+		}
+		return "", run(ctx, stdout, stderr, "go", "install", goPackage+"@"+ref)
 	case Foreign:
 		return "", fmt.Errorf("this orbit belongs to the package %q, which is not the one from JGoterris: update it with its own package manager", in.Detail)
 	case Dev:
@@ -252,6 +284,10 @@ func download(ctx context.Context, url string) ([]byte, error) {
 // ReplaceBinary downloads the release archive of version, checks it against checksums.txt and puts the new
 // executable where exe is. The original stays untouched if anything fails.
 func ReplaceBinary(ctx context.Context, version, exe string) error {
+	version = strings.TrimPrefix(version, "v")
+	if _, _, ok := parse(version); !ok {
+		return fmt.Errorf("unexpected version %q", version)
+	}
 	archive, binName := archiveName(version)
 	base := downloadBase + "/v" + version + "/"
 	sums, err := download(ctx, base+"checksums.txt")
@@ -283,6 +319,16 @@ func ReplaceBinary(ctx context.Context, version, exe string) error {
 
 // extract pulls the executable out of the archive.
 func extract(data []byte, archive, binName string) ([]byte, error) {
+	readBounded := func(r io.Reader) ([]byte, error) {
+		bin, err := io.ReadAll(io.LimitReader(r, int64(maxExtract)+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(bin) > maxExtract {
+			return nil, fmt.Errorf("%s: %s is too large", archive, binName)
+		}
+		return bin, nil
+	}
 	if strings.HasSuffix(archive, ".zip") {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
@@ -295,7 +341,7 @@ func extract(data []byte, archive, binName string) ([]byte, error) {
 					return nil, err
 				}
 				defer rc.Close()
-				return io.ReadAll(io.LimitReader(rc, maxDownload))
+				return readBounded(rc)
 			}
 		}
 		return nil, fmt.Errorf("%s has no %s", archive, binName)
@@ -304,6 +350,7 @@ func extract(data []byte, archive, binName string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
@@ -314,7 +361,7 @@ func extract(data []byte, archive, binName string) ([]byte, error) {
 			return nil, err
 		}
 		if h.Typeflag == tar.TypeReg && h.Name == binName {
-			return io.ReadAll(io.LimitReader(tr, maxDownload))
+			return readBounded(tr)
 		}
 	}
 }

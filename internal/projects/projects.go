@@ -153,24 +153,34 @@ type Status struct {
 
 // StatusOf looks at the project's folder, its lock and the processes it left behind.
 func StatusOf(p Entry) Status {
-	dir := state.Dir(&config.OrbitConfig{Name: p.Name, Root: p.Path})
+	dirs := state.DirsOfRoot(p.Path)
+	primary := state.Dir(&config.OrbitConfig{Name: p.Name, Root: p.Path})
+	if !slices.Contains(dirs, primary) {
+		dirs = append([]string{primary}, dirs...)
+	}
 	st := Status{}
 	if _, err := os.Stat(p.Path); err == nil {
 		st.Exists = true
 	}
-	if holder := state.ReadLock(dir); holder != 0 && holder != os.Getpid() {
-		st.OpenIn = holder
-	}
-	for _, s := range state.Read(dir).Services {
-		if s.Pid == 0 || !platform.PidAlive(s.Pid) {
-			continue
-		}
-		if s.StartTime != 0 {
-			if now, ok := platform.ProcStartTime(s.Pid); !ok || now != s.StartTime {
-				continue
+	seenPid := map[int]bool{}
+	for _, dir := range dirs {
+		if st.OpenIn == 0 {
+			if holder := state.ReadLock(dir); holder != 0 && holder != os.Getpid() {
+				st.OpenIn = holder
 			}
 		}
-		st.Running++
+		for _, s := range state.Read(dir).Services {
+			if s.Pid == 0 || seenPid[s.Pid] || !platform.PidAlive(s.Pid) {
+				continue
+			}
+			if s.StartTime != 0 {
+				if now, ok := platform.ProcStartTime(s.Pid); !ok || now != s.StartTime {
+					continue
+				}
+			}
+			seenPid[s.Pid] = true
+			st.Running++
+		}
 	}
 	return st
 }
@@ -255,7 +265,7 @@ func CompletePath(input, cwd string) string {
 	// keep the way the user wrote it (~ stays ~, relative stays relative)
 	switch {
 	case strings.HasPrefix(input, "~"):
-		if strings.HasPrefix(done, home) {
+		if home != "" && (done == home || strings.HasPrefix(done, home+sep)) {
 			return "~" + done[len(home):]
 		}
 	case !filepath.IsAbs(input):
@@ -274,6 +284,9 @@ func CompletePath(input, cwd string) string {
 // fragment. It returns an error that says what went wrong when nothing (or more than one project) matches.
 func Find(query string, list []Entry) (Entry, error) {
 	q := strings.TrimSpace(query)
+	if q == "" {
+		return Entry{}, fmt.Errorf("project name or path is required")
+	}
 	var byName []Entry
 	for _, p := range list {
 		if p.Name == q {

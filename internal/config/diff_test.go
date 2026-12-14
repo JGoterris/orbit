@@ -127,3 +127,12 @@ func TestProfilesChangeIsReportedWithoutRestarts(t *testing.T) {
 		t.Fatalf("describe = %v", got)
 	}
 }
+
+func TestAvailableProfilesChangeIsDetected(t *testing.T) {
+	a, b := cfg(svc("a", "x")), cfg(svc("a", "x"))
+	b.AvailableProfiles = []ProfileInfo{{Name: "gpu", Description: "enable GPU"}}
+	d := DiffConfig(a, b)
+	if !d.Profiles || d.IsEmpty() {
+		t.Fatalf("expected profile change in diff, got %+v", d)
+	}
+}

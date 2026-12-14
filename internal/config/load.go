@@ -320,9 +320,13 @@ func parseService(name string, raw any, root string, base *ServiceConfig, compos
 	}
 	port := base.Port
 	if rec.Has("port") {
-		n := toNumber(rec.Get("port"))
+		rawPort := rec.Get("port")
+		if _, isBool := rawPort.(bool); isBool {
+			fail(fmt.Sprintf("invalid port %s", jsonOf(rawPort)), path+".port")
+		}
+		n := toNumber(rawPort)
 		if math.IsNaN(n) || n != math.Trunc(n) || n <= 0 || n > 65535 {
-			fail(fmt.Sprintf("invalid port %s", jsonOf(rec.Get("port"))), path+".port")
+			fail(fmt.Sprintf("invalid port %s", jsonOf(rawPort)), path+".port")
 		}
 		port = int(n)
 	} else if port == 0 {
@@ -636,12 +640,12 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		if rerr != nil {
 			fail(rerr.Error(), compose)
 		}
-		services, cerr := ParseComposeFile(compose, string(text), "", nil)
+		services, cerr := ParseComposeFile(compose, string(text), "", opts.Env)
 		if cerr != nil {
 			return nil, cerr
 		}
 		wt := DetectWorktree(startDir)
-		c := &OrbitConfig{Name: "orbit", Root: startDir, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{}, Worktree: wt}
+		c := &OrbitConfig{Name: defaultProjectName(startDir), Root: startDir, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{}, Worktree: wt}
 		if len(services) > 0 {
 			c.Name = services[0].ComposeProject
 		}
@@ -703,6 +707,9 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		if ln, ok := asString(localDoc.Get("name"), "name"); ok && ln != "" {
 			projectName = ln
 		}
+	}
+	if projectName != "" {
+		projectName, _ = Interpolate(projectName, vars).(string)
 	}
 	if projectName == "" {
 		projectName = defaultProjectName(root)
@@ -770,7 +777,7 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	if c.Name == "" {
 		c.Name = defaultProjectName(root)
 	}
-	autoPorts := portRefs(doc, imported, importedOrder, root, c.Name, opts.ReadOnly, opts.check)
+	autoPorts := portRefs(doc, imported, importedOrder, layers.removed, root, c.Name, opts.ReadOnly, opts.check)
 	globalEnv := asEnv(doc.Get("env"), "env")
 	globalEnvFiles := parseEnvFileRefs(doc.Get("env_file"), "env_file", root)
 	rawServices := asRecord(doc.Get("services"), "services")

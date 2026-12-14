@@ -334,3 +334,44 @@ func TestGitRejectsDashArgsAndStripsCR(t *testing.T) {
 		}
 	}
 }
+
+func TestFindRootEmptyAndCombinedDiffAndQuotedPaths(t *testing.T) {
+	if got := FindRoot(""); got != "" {
+		t.Fatalf("FindRoot(\"\") = %q, want empty", got)
+	}
+	combined := "diff --cc conflict.txt\nindex 111,222..333\n--- a/conflict.txt\n+++ b/conflict.txt\n@@@ -1,2 -1,2 +1,3 @@@\n  line1\n+ fromA\n +fromB\n"
+	files := ParseDiff(combined)
+	if len(files) != 1 || files[0].Path != "conflict.txt" || len(files[0].Hunks) != 1 || len(files[0].Hunks[0].Lines) != 3 {
+		t.Fatalf("combined diff parsed = %+v", files)
+	}
+	quoted := "diff --git \"a/dir/my file.txt\" \"b/dir/my file.txt\"\n--- \"a/dir/my file.txt\"\t\n+++ \"b/dir/my file.txt\"\t\n@@ -1 +1 @@\n-old\n+new\n"
+	qfiles := ParseDiff(quoted)
+	if len(qfiles) != 1 || qfiles[0].Path != "dir/my file.txt" {
+		t.Fatalf("quoted diff parsed = %+v", qfiles)
+	}
+}
+
+func TestRepoRefreshCoalescingWaitsForFollowUp(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, "a.txt", "1\n")
+	sh(t, dir, "add", "-A")
+	sh(t, dir, "commit", "-q", "-m", "init")
+	r := NewRepo(dir)
+	r.Refresh("all")
+
+	// Start concurrent refreshes; both must complete cleanly and see the latest file state.
+	write(t, dir, "b.txt", "2\n")
+	done := make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			r.Refresh("all")
+			done <- struct{}{}
+		}()
+	}
+	<-done
+	<-done
+	snap := r.Snapshot()
+	if snap.Status == nil || len(snap.Status.Files) != 1 || snap.Status.Files[0].Path != "b.txt" {
+		t.Fatalf("coalesced refresh missed file: %+v", snap.Status)
+	}
+}

@@ -205,3 +205,15 @@ func buildSplit(r diffRows) []splitRow {
 	flush()
 	return out
 }
+
+// splitRowsRef builds a diffRows index of hunk header positions in the split view.
+func splitRowsRef(split []splitRow) diffRows {
+	out := diffRows{rows: make([]diffRow, len(split))}
+	for i, s := range split {
+		out.rows[i] = diffRow{kind: s.fullKind, hunk: s.hunk}
+		if s.full != "" && s.fullKind == rowHunk {
+			out.hunks = append(out.hunks, hunkRef{row: i})
+		}
+	}
+	return out
+}

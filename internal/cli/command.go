@@ -32,11 +32,7 @@ func usagef(format string, a ...any) error { return &UsageError{Msg: fmt.Sprintf
 
 // Parse turns os.Args[1:] into an Invocation, applying the same positional rules as the TS version.
 func Parse(args []string) (Invocation, error) {
-	head, tail := args, []string(nil)
-	if i := slices.Index(args, "--"); i >= 0 {
-		head, tail = args[:i], args[i+1:]
-	}
-	opts, pos, err := ParseArgs(head)
+	opts, pos, tail, err := parseArgsSplit(args)
 	if err != nil {
 		return Invocation{}, &UsageError{Msg: err.Error()}
 	}

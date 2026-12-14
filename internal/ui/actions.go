@@ -146,6 +146,23 @@ func (m *Model) copyLines(lines []logs.Line, what string) tea.Cmd {
 	return func() tea.Msg { return copyDoneMsg{res: clipboardCopy(text), what: what, n: n} }
 }
 
+func sanitizeFilenamePart(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" {
+		return "logs"
+	}
+	return out
+}
+
 func (m *Model) exportLogs() tea.Cmd {
 	lines := m.rawViewLines()
 	if len(lines) == 0 {
@@ -157,6 +174,7 @@ func (m *Model) exportLogs() tea.Cmd {
 	if label == "" {
 		label = "all"
 	}
+	label = sanitizeFilenamePart(label)
 	text := logs.FormatLines(lines, true, service == "") + "\n"
 	n := len(lines)
 	return func() tea.Msg {
@@ -260,8 +278,9 @@ func (m *Model) revealSeq(seq int) {
 func (m *Model) clampScroll() {
 	m.geo.mu.Lock()
 	maxBack := m.geo.maxBack
+	known := m.geo.logH > 0
 	m.geo.mu.Unlock()
-	if m.scrollBack > maxBack && maxBack >= 0 && m.geo.logH > 0 {
+	if m.scrollBack > maxBack && maxBack >= 0 && known {
 		m.scrollBack = maxBack
 	}
 	if m.scrollBack < 0 {
@@ -306,12 +325,13 @@ func (m *Model) applyReload() tea.Cmd {
 	if offer == nil {
 		return nil
 	}
+	sup, saveProfiles, gen := m.sup, m.opts.SaveProfiles, m.gen
 	return func() tea.Msg {
-		diff, err := m.sup.Reload(offer.cfg)
-		if err == nil && offer.profiles && m.opts.SaveProfiles != nil {
-			m.opts.SaveProfiles(offer.cfg.Profiles)
+		diff, err := sup.Reload(offer.cfg)
+		if err == nil && offer.profiles && saveProfiles != nil {
+			saveProfiles(offer.cfg.Profiles)
 		}
-		return reloadDoneMsg{diff: diff, err: err}
+		return reloadDoneMsg{gen: gen, diff: diff, err: err}
 	}
 }
 
@@ -378,6 +398,11 @@ func (m *Model) attachConsole(key string, spec console.Spec, task bool) tea.Cmd 
 	if err != nil {
 		return m.notify("console: "+err.Error(), p.Red)
 	}
+	if m.console != nil {
+		m.console.detach()
+		m.console.term.Close()
+		m.console = nil
+	}
 	cs := &consoleState{name: key, session: session, cols: cols, rows: rows, task: task, started: time.Now()}
 	cs.term = term.New(cols, rows, writerFunc(func(b []byte) { session.Write(b) }))
 	cs.detach = session.Attach(func(b []byte) { cs.term.Write(b) })
@@ -396,7 +421,7 @@ func (m *Model) runTask(name string) tea.Cmd {
 	if len(t.DependsOn) == 0 {
 		return m.openTask(t)
 	}
-	sup, deps := m.sup, t.DependsOn
+	sup, deps, gen := m.sup, t.DependsOn, m.gen
 	return tea.Batch(m.notify("task "+name+": starting "+strings.Join(deps, ", "), theme.Active().Muted), func() tea.Msg {
 		ok := true
 		for _, d := range deps {
@@ -404,7 +429,7 @@ func (m *Model) runTask(name string) tea.Cmd {
 				ok = false
 			}
 		}
-		return taskDepsMsg{name: name, ok: ok}
+		return taskDepsMsg{gen: gen, name: name, ok: ok}
 	})
 }
 
@@ -422,9 +447,18 @@ func (f writerFunc) Write(b []byte) (int, error) { f(b); return len(b), nil }
 
 // watchConsole tells the UI when the program of the console ends (exit, ctrl+d, crash).
 func (m *Model) watchConsole(cs *consoleState) tea.Cmd {
+	if m.watchedConsoles == nil {
+		m.watchedConsoles = map[*console.Session]bool{}
+	}
+	if m.watchedConsoles[cs.session] {
+		return nil
+	}
+	m.watchedConsoles[cs.session] = true
+	gen := m.gen
+	session, name, started := cs.session, cs.name, cs.started
 	return func() tea.Msg {
-		<-cs.session.Done()
-		return consoleExitMsg{name: cs.name, code: cs.session.ExitCode(), elapsed: time.Since(cs.started)}
+		<-session.Done()
+		return consoleExitMsg{gen: gen, session: session, name: name, code: session.ExitCode(), elapsed: time.Since(started)}
 	}
 }
 
@@ -455,9 +489,10 @@ func (m *Model) doQuit(how string) tea.Cmd {
 		m.busyHow = "stop"
 	}
 	m.consoles.CloseAll()
+	onQuit := m.opts.OnQuit
 	return func() tea.Msg {
-		if m.opts.OnQuit != nil {
-			m.opts.OnQuit(how)
+		if onQuit != nil {
+			onQuit(how)
 		}
 		return quitDoneMsg{}
 	}
@@ -477,11 +512,11 @@ func (m *Model) loadHistoryData() tea.Cmd {
 	if m.historyFor == m.selected && m.historyRng == m.resRange && time.Since(m.historyAt) < 10*time.Second {
 		return nil
 	}
-	name, rng := m.selected, m.resRange
+	name, rng, sup, gen := m.selected, m.resRange, m.sup, m.gen
 	m.historyFor, m.historyRng, m.historyAt = name, rng, time.Now()
 	return func() tea.Msg {
-		b, _ := m.sup.HistoryOf(name, resources.RangeMs[rng])
-		return historyMsg{name: name, rng: rng, buckets: b}
+		b, _ := sup.HistoryOf(name, resources.RangeMs[rng])
+		return historyMsg{gen: gen, name: name, rng: rng, buckets: b}
 	}
 }
 

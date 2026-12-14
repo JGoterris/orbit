@@ -4,6 +4,7 @@ package theme
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"strconv"
@@ -118,7 +119,11 @@ var spinner = []string{"◐", "◓", "◑", "◒"}
 func StatusIcon(status Status, tick int, oneshot bool) string {
 	switch status {
 	case "starting", "stopping", "waiting":
-		return spinner[tick%len(spinner)]
+		idx := tick % len(spinner)
+		if idx < 0 {
+			idx += len(spinner)
+		}
+		return spinner[idx]
 	}
 	return StyleFor(status, oneshot).Icon
 }
@@ -137,7 +142,7 @@ var (
 // SetPluginBadges registers the short tags of the service types plugins provide (type → tag).
 func SetPluginBadges(tags map[string]string) {
 	pluginBadgesMu.Lock()
-	pluginBadges = tags
+	pluginBadges = maps.Clone(tags)
 	pluginBadgesMu.Unlock()
 }
 
@@ -166,6 +171,9 @@ func TypeBadge(serviceType string) Badge {
 // ServiceColor is a stable colour per service name, for prefixes in the combined log view.
 func ServiceColor(name string, names []string) string {
 	p := Active()
+	if len(p.Services) == 0 {
+		return p.Text
+	}
 	i := 0
 	for j, n := range names {
 		if n == name {
@@ -184,6 +192,9 @@ var barRunes = []rune(bars)
 
 // Sparkline is a one-row chart of the last `width` values, newest on the right; max 0 means the largest value.
 func Sparkline(values []float64, width int, max float64) string {
+	if width <= 0 {
+		return ""
+	}
 	if len(values) > width {
 		values = values[len(values)-width:]
 	}
@@ -220,6 +231,9 @@ func padLeft(s string, width int, pad rune) string {
 // AreaChart is a multi-row bar chart, newest value on the right. It returns `rows` strings of exactly `width`
 // columns, top row first; max 0 means the largest value.
 func AreaChart(values []float64, width, rows int, max float64) []string {
+	if width <= 0 || rows <= 0 {
+		return nil
+	}
 	if len(values) > width {
 		values = values[len(values)-width:]
 	}
@@ -298,6 +312,9 @@ func FitMid(s string, width int) string {
 
 // Mix blends colour over base (both #rrggbb), amount 0..1 of colour: a tint for diff backgrounds.
 func Mix(base, color string, amount float64) string {
+	if len(base) < 7 || len(color) < 7 || base[0] != '#' || color[0] != '#' {
+		return base
+	}
 	ch := func(hex string, i int) float64 {
 		n, _ := strconv.ParseUint(hex[1+i*2:3+i*2], 16, 8)
 		return float64(n)

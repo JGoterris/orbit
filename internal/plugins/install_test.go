@@ -352,3 +352,44 @@ func TestStoreRejectsTraversalNames(t *testing.T) {
 		t.Fatalf("sentinel file outside plugin root was deleted: %v", err)
 	}
 }
+
+func TestInstallHardeningSymlinksCopyTreeAndTokenBoundary(t *testing.T) {
+	// 1. rejectSymlinks rejects symlinks inside a cloned repo
+	if runtime.GOOS != "windows" {
+		dir := t.TempDir()
+		must(t, os.Symlink("/etc/passwd", filepath.Join(dir, "leak")))
+		if err := rejectSymlinks(dir); err == nil {
+			t.Fatal("rejectSymlinks must fail on symlink")
+		}
+	}
+
+	// 2. copyTree skips dst when dst is nested inside src
+	src := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(src, "a.txt"), []byte("hi"), 0o644))
+	dst := filepath.Join(src, "nested-dst")
+	must(t, os.MkdirAll(dst, 0o755))
+	if err := copyTree(src, dst); err != nil {
+		t.Fatalf("copyTree with nested dst failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "a.txt")); err != nil {
+		t.Fatalf("expected a.txt copied: %v", err)
+	}
+
+	// 3. apiGet does not leak GITHUB_TOKEN to a URL that only shares a non-slash prefix
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	oldAPI := apiBase
+	apiBase = srv.URL[:len(srv.URL)-1] // e.g. http://127.0.0.1:1234 (missing last digit, so srv.URL matches raw prefix without '/')
+	t.Cleanup(func() { apiBase = oldAPI })
+	t.Setenv("GITHUB_TOKEN", "secret-token")
+	if _, _, err := apiGet(context.Background(), srv.URL+"/repos/x/y"); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("GITHUB_TOKEN leaked on non-slash prefix match: %q", gotAuth)
+	}
+}

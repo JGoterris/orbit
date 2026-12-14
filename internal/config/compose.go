@@ -74,6 +74,7 @@ func ParseComposeFile(file, text, project string, env map[string]string) (svcs [
 		}
 
 		var portsRaw any = svc.Get("ports")
+		port := 0
 		if list, ok := portsRaw.([]any); ok {
 			mapped := make([]any, len(list))
 			for i, p := range list {
@@ -81,21 +82,37 @@ func ParseComposeFile(file, text, project string, env map[string]string) (svcs [
 					target := jsString(pm.Get("target"))
 					published := pm.Get("published")
 					if published == nil {
-						published = pm.Get("target")
+						// ephemeral host port: do not fabricate published == target
+						mapped[i] = target
+					} else {
+						s := jsString(published) + ":" + target
+						mapped[i] = s
+						if port == 0 {
+							if hp := hostPortOf(s); hp != 0 {
+								port = hp
+							}
+						}
 					}
-					mapped[i] = jsString(published) + ":" + target
 				} else {
 					mapped[i] = p
+					if port == 0 {
+						if hp := hostPortOf(jsString(p)); hp != 0 {
+							port = hp
+						}
+					}
 				}
 			}
 			portsRaw = mapped
 		}
 		ports := asStringList(portsRaw, path+".ports")
-		port := 0
-		for _, p := range ports {
-			if hp := hostPortOf(p); hp != 0 {
-				port = hp
-				break
+		if port == 0 {
+			for _, p := range ports {
+				if strings.Contains(p, ":") {
+					if hp := hostPortOf(p); hp != 0 {
+						port = hp
+						break
+					}
+				}
 			}
 		}
 
@@ -110,7 +127,8 @@ func ParseComposeFile(file, text, project string, env map[string]string) (svcs [
 
 		hasHealthcheck := false
 		if svc.Has("healthcheck") {
-			hasHealthcheck = asRecord(svc.Get("healthcheck"), path).Get("disable") != true
+			hc := asRecord(svc.Get("healthcheck"), path)
+			hasHealthcheck = hc.Get("disable") != true && !isDisabledHealthTest(hc.Get("test"))
 		}
 
 		image, _ := svc.Get("image").(string)
@@ -157,6 +175,18 @@ func ParseComposeFile(file, text, project string, env map[string]string) (svcs [
 		})
 	}
 	return svcs, nil
+}
+
+func isDisabledHealthTest(raw any) bool {
+	if s, ok := raw.(string); ok {
+		return strings.EqualFold(strings.TrimSpace(s), "NONE")
+	}
+	if list, ok := raw.([]any); ok && len(list) > 0 {
+		if s, ok := list[0].(string); ok {
+			return strings.EqualFold(strings.TrimSpace(s), "NONE")
+		}
+	}
+	return false
 }
 
 func orEmpty(s []string) []string {

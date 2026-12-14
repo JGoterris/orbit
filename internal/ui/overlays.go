@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/JGoterris/orbit/internal/config"
 	"github.com/JGoterris/orbit/internal/ui/theme"
@@ -84,17 +85,19 @@ func windowAround(selected, size, total int) int {
 
 func (m *Model) renderPalette(W, H int) ([]string, int, int, int) {
 	p := theme.Active()
-	w := min(72, W-4)
-	maxRows := 14
+	w := max(12, min(72, W-4))
+	maxRows := max(1, min(14, H-7))
 	matches := filterCommands(m.commands(), m.palette.value())
 	start := windowAround(m.paletteIdx, maxRows, len(matches))
 	var content []string
 	content = append(content, newLine(p.PanelAlt).add(p.Accent, "› ").
 		raw(m.palette.viewWithPlaceholder(w-6, "type a command or service…", p.Text, p.Dim, p.PanelAlt, true), w-6).String())
-	content = append(content, newLine(p.PanelAlt).add(p.Border, strings.Repeat("─", w-4)).String())
+	content = append(content, newLine(p.PanelAlt).add(p.Border, strings.Repeat("─", max(1, w-4))).String())
 	if len(matches) == 0 {
 		content = append(content, newLine(p.PanelAlt).add(p.Dim, "no matching commands").String())
 	}
+	avail := max(1, w-8)
+	minLabel := min(avail, max(12, avail/2))
 	for i := start; i < len(matches) && i < start+maxRows; i++ {
 		c := matches[i]
 		sel := i == m.paletteIdx
@@ -102,16 +105,24 @@ func (m *Model) renderPalette(W, H int) ([]string, int, int, int) {
 		if sel {
 			bg = p.Selection
 		}
+		hintW := min(ansi.StringWidth(c.hint), max(0, avail-minLabel))
+		labelW := max(1, avail-hintW)
+		hint := ""
+		if hintW > 0 {
+			hint = ansi.Truncate(c.hint, hintW, "…")
+		}
 		l := newLine(bg)
 		if sel {
-			l.add(p.Accent, "▸ ").add(p.Text, theme.Fit(c.label, w-8-len([]rune(c.hint))))
+			l.add(p.Accent, "▸ ").add(p.Text, theme.Fit(c.label, labelW))
 		} else {
-			l.add(p.Dim, "  ").add(p.Muted, theme.Fit(c.label, w-8-len([]rune(c.hint))))
+			l.add(p.Dim, "  ").add(p.Muted, theme.Fit(c.label, labelW))
 		}
-		l.add(p.Dim, c.hint)
+		if hint != "" {
+			l.add(p.Dim, hint)
+		}
 		content = append(content, l.pad(w-4).String())
 	}
-	h := maxRows + 5
+	h := min(H, maxRows+5)
 	x, y := center(W, H, w, h)
 	return modalBox("Command palette", w, h, content), w, x, y
 }
@@ -363,8 +374,8 @@ func (m *Model) renderEnv(W, H int) ([]string, int, int, int) {
 	p := theme.Active()
 	l, missing := m.envLayoutFor(W)
 	entries, _ := m.envEntries()
-	w := min(100, W-4)
-	h := min(H-4, 30)
+	w := max(12, min(100, W-4))
+	h := min(H, max(5, min(H-4, 30)))
 	page := envPageSize(H)
 	start := min(m.envScroll, max(0, len(l.rows)-page))
 	shown := l.rows[start:min(len(l.rows), start+page)]
@@ -469,9 +480,9 @@ func (m *Model) renderConfirm(W, H int) ([]string, int, int, int) {
 
 func (m *Model) renderReload(W, H int) ([]string, int, int, int) {
 	p := theme.Active()
-	w := min(72, W-4)
+	w := max(12, min(72, W-4))
 	lines := m.reload.diff.Describe()
-	shown := max(1, min(len(lines), H-10))
+	shown := max(1, min(len(lines), max(1, H-10)))
 	var content []string
 	for _, l := range lines[:min(len(lines), shown)] {
 		c := p.Accent
@@ -503,7 +514,7 @@ func (m *Model) renderReload(W, H int) ([]string, int, int, int) {
 		newLine(p.PanelAlt).add(p.Green, "y / enter").add(p.Dim, " apply").String(),
 		newLine(p.PanelAlt).add(p.Red, "n / esc").add(p.Dim, notNow).String(),
 	)
-	h := shown + 7
+	h := min(H, shown+7)
 	x, y := center(W, H, w, h)
 	title := "orbit.yaml changed"
 	if m.reload.title != "" {

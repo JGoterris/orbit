@@ -229,7 +229,23 @@ func ValidateServices(cfg *config.OrbitConfig, version string) []string {
 	if len(mine) == 0 {
 		return nil
 	}
-	m := ForProject(cfg, version)
+	neededTypes := map[string]bool{}
+	for _, svc := range mine {
+		neededTypes[string(svc.Type)] = true
+	}
+	full := ForProject(cfg, version)
+	var specs []Spec
+	for _, sp := range full.opts.Specs {
+		for _, t := range sp.Plugin.Manifest.Contributes.ServiceTypes {
+			if neededTypes[t.Name] {
+				specs = append(specs, sp)
+				break
+			}
+		}
+	}
+	opts := full.opts
+	opts.Specs = specs
+	m := NewManager(opts)
 	m.Start()
 	defer m.Stop()
 	var errs []string

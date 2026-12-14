@@ -213,3 +213,100 @@ func TestValidateReportsEveryBrokenServiceGroupAndTask(t *testing.T) {
 		t.Errorf("errors:\n%s", got)
 	}
 }
+
+func TestUnknownKeysInSingleObjectOneOf(t *testing.T) {
+	doc := yamlDoc(t, `
+services:
+  api:
+    cmd: run
+    env_file: { pth: .env }
+    pre_start: { cmd: echo hi, timout: 5s }
+`)
+	got := UnknownKeys(doc)
+	if len(got) != 2 {
+		t.Fatalf("unknown keys = %+v, want 2", got)
+	}
+	if got[0].Path != "services.api.env_file" || got[0].Key != "pth" {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Path != "services.api.pre_start" || got[1].Key != "timout" || got[1].Suggestion != "timeout" {
+		t.Errorf("got[1] = %+v", got[1])
+	}
+}
+
+func TestDotEnvQuotedCommentsEscapesAndInterpolateDollarEscape(t *testing.T) {
+	env := ParseDotEnv("A=\"hello # world\" # trailing\nB='single' # note\nC=\"line1\\nline2\\\\end\"\n")
+	if env["A"] != "hello # world" || env["B"] != "single" || env["C"] != "line1\nline2\\end" {
+		t.Fatalf("ParseDotEnv = %#v", env)
+	}
+	got := Interpolate("literal=$${FOO} real=${FOO}", map[string]string{"FOO": "bar"})
+	if got != "literal=${FOO} real=bar" {
+		t.Fatalf("Interpolate = %q", got)
+	}
+}
+
+func TestBoolPortRejectedAndComposeLongPortAndHealthNone(t *testing.T) {
+	dir := orbitYAML(t, "services:\n  api: { cmd: x, port: true }\n")
+	if _, err := LoadConfig(LoadOptions{Dir: dir, Env: noEnv}); err == nil {
+		t.Fatal("port: true should be rejected")
+	}
+
+	cdir := t.TempDir()
+	compose := "services:\n  web:\n    image: nginx\n    ports:\n      - target: 80\n    healthcheck:\n      test: [\"NONE\"]\n"
+	if err := os.WriteFile(filepath.Join(cdir, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(LoadOptions{Dir: cdir, Env: noEnv})
+	if err != nil {
+		t.Fatalf("Load compose: %v", err)
+	}
+	web := cfg.Services["web"]
+	if web == nil {
+		t.Fatal("missing web service")
+	}
+	if web.Port != 0 || !reflect.DeepEqual(web.Ports, []string{"80"}) {
+		t.Fatalf("long port without published fabricated host port: port=%d ports=%v", web.Port, web.Ports)
+	}
+	if web.Health != nil {
+		t.Fatalf("healthcheck NONE should disable healthcheck, got %+v", web.Health)
+	}
+}
+
+func TestReadEnvFilesReturnsErrorOnUnreadableRequiredFile(t *testing.T) {
+	dir := t.TempDir()
+	// a directory cannot be read as a regular file, triggering a non-ErrNotExist error portably
+	bad := filepath.Join(dir, "adir")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ReadEnvFiles([]EnvFileRef{{Path: bad, Required: true}})
+	if err == nil {
+		t.Fatal("expected error reading unreadable required env_file")
+	}
+}
+
+func TestRemovedComposeServiceExcludedFromPortRefs(t *testing.T) {
+	dir := t.TempDir()
+	compose := "services:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n  api:\n    image: alpine\n"
+	orbit := "services:\n  web:\n    cmd: sleep 1\n    port: auto\n"
+	local := "services:\n  db: null\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "orbit.yaml"), []byte(orbit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "orbit.local.yaml"), []byte(local), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(LoadOptions{Dir: dir, Env: noEnv})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, exists := cfg.Services["db"]; exists {
+		t.Fatal("removed compose service db should not exist")
+	}
+	if cfg.Services["web"].Port == 0 {
+		t.Fatalf("web auto port was not assigned: %+v", cfg.Services["web"])
+	}
+}

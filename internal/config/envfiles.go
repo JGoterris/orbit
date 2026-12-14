@@ -71,6 +71,9 @@ func ReadEnvFiles(refs []EnvFileRef) (map[string]string, error) {
 	for _, r := range refs {
 		data, err := os.ReadFile(r.Path)
 		if err != nil {
+			if r.Required {
+				return nil, fmt.Errorf("cannot read env_file %s: %w", r.Path, err)
+			}
 			continue
 		}
 		for k, v := range ParseDotEnv(string(data)) {

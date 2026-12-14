@@ -18,6 +18,9 @@ import (
 	"github.com/JGoterris/orbit/internal/core/logs"
 	"github.com/JGoterris/orbit/internal/core/runner"
 	"github.com/JGoterris/orbit/internal/core/supervisor"
+	"github.com/JGoterris/orbit/internal/git"
+	"github.com/JGoterris/orbit/internal/plugins"
+	"github.com/JGoterris/orbit/internal/ui/graphlayout"
 	"github.com/JGoterris/orbit/internal/ui/theme"
 	"github.com/JGoterris/orbit/pluginsdk/protocol"
 )
@@ -1016,5 +1019,114 @@ func TestSmallTerminalLayoutAndSanitizeAndPluginPickIndex(t *testing.T) {
 	m.onPluginOptions(pluginOptionsMsg{d: d, options: []protocol.Option{{Label: "one", Value: "1"}}})
 	if d.idx != 0 {
 		t.Fatalf("d.idx after options = %d, want 0", d.idx)
+	}
+}
+
+func TestPhase2UIFixes(t *testing.T) {
+	// 1. ResolvePluginKeys rejects non-alt+/non-f1-f12 override on global action
+	info := plugins.Info{
+		Name: "demo",
+		Contributes: protocol.Contributes{
+			Actions: []protocol.Action{{ID: "go", Title: "Go", Key: "alt+g"}},
+		},
+	}
+	actions, problems := ResolvePluginKeys([]plugins.Info{info}, map[string]string{"demo.go": "s"})
+	if len(actions) != 1 || actions[0].key != "" || len(problems) != 1 {
+		t.Fatalf("global override should be rejected: actions=%+v problems=%v", actions, problems)
+	}
+
+	// 2. Git keyboard navigation keeps lastList and paneRepos space/a preserves g.sel
+	m, _ := newModel(t)
+	m.setView("git")
+	g := m.gs()
+	g.entries = []git.Entry{{Name: "repo", Repo: git.NewRepo(t.TempDir())}}
+	g.sel[paneCommits] = 2
+	m.focus = paneRepos
+	m.Update(key(" "))
+	if g.sel[paneCommits] != 2 {
+		t.Fatalf("marking repo wiped g.sel: %v", g.sel)
+	}
+	m.focus = paneCommits
+	m.Update(key("enter"))
+	if m.focus != paneGitDiff || g.lastList != paneCommits {
+		t.Fatalf("focus=%q lastList=%q, want gitdiff/commits", m.focus, g.lastList)
+	}
+
+	// 3. Git modal (prompt/multi) blocks global plugin keys and mouse clicks
+	m.plug.actions = []pluginAction{{plugin: "demo", def: protocol.Action{ID: "go", Title: "Go"}, key: "alt+g"}}
+	g.prompt = &gitPrompt{kind: "commit", title: "Commit"}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}, Alt: true})
+	if m.plug.dialog != nil {
+		t.Fatal("global plugin key fired while git prompt was open")
+	}
+	m.Update(tea.MouseMsg{X: 1, Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if m.view != "git" {
+		t.Fatalf("mouse click escaped git prompt into view %q", m.view)
+	}
+	g.prompt = nil
+	g.multi = true
+	m.Update(key("q"))
+	if m.mode == modeQuit || m.quitting {
+		t.Fatal("q escaped multi-repo prefix mode")
+	}
+
+	// 4. graphLayout invalidates on same-length rename & EdgeKey handles '>'
+	m2, sup2 := newModel(t)
+	l1 := m2.graphLayout()
+	next1 := *sup2.Config()
+	next1.Order = []string{"aaa", "bbb"}
+	next1.Services = map[string]*config.ServiceConfig{
+		"aaa": svc("aaa", "true"),
+		"bbb": svc("bbb", "true", "aaa"),
+	}
+	if _, err := sup2.Reload(&next1); err != nil {
+		t.Fatal(err)
+	}
+	l2 := m2.graphLayout()
+	if l1 == l2 {
+		t.Fatal("graphLayout cache did not invalidate on config change")
+	}
+	next2 := *sup2.Config()
+	next2.Order = []string{"xxx", "yyy"}
+	next2.Services = map[string]*config.ServiceConfig{
+		"xxx": svc("xxx", "true"),
+		"yyy": svc("yyy", "true", "xxx"),
+	}
+	if _, err := sup2.Reload(&next2); err != nil {
+		t.Fatal(err)
+	}
+	l3 := m2.graphLayout()
+	if l2 == l3 || l3.Boxes[0].Name != "xxx" {
+		t.Fatalf("graphLayout cache did not invalidate on same-length rename: %+v", l3.Boxes)
+	}
+	ek := graphlayout.EdgeKey("a>b", "c>d")
+	dep, dependent, ok := graphlayout.SplitEdgeKey(ek)
+	if !ok || dep != "a>b" || dependent != "c>d" {
+		t.Fatalf("SplitEdgeKey(%q) = %q, %q, %v", ek, dep, dependent, ok)
+	}
+
+	// 5. wrapText & input.view edge cases
+	if got := wrapText("日本語テスト", 3); len(got) == 0 || strings.Join(got, "") != "日本語テスト" {
+		t.Fatalf("wrapText wide = %v", got)
+	}
+	if got := wrapText("abc", 0); len(got) != 1 || got[0] != "abc" {
+		t.Fatalf("wrapText width=0 = %v", got)
+	}
+	var in input
+	if in.view(0, "#fff", "#888", "#000", true) != "" {
+		t.Fatal("input.view(0) must be empty")
+	}
+	if in.view(10, "#fff", "#888", "#000", true) == "" {
+		t.Fatal("focused empty input.view must draw cursor")
+	}
+
+	// 6. Stale messages after project switch are ignored
+	m3, sup3 := newModel(t)
+	nextM, _ := m3.switched(projectSwitchedMsg{sup: sup3})
+	switchedModel := nextM.(*Model)
+	switchedModel.toast = nil
+	switchedModel.Update(reloadDoneMsg{gen: m3.gen, err: errors.New("stale")})
+	if switchedModel.toast != nil {
+		t.Fatalf("stale reloadDoneMsg produced toast: %+v", switchedModel.toast)
 	}
 }

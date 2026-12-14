@@ -69,9 +69,15 @@ func (in *input) handle(k tea.KeyMsg) bool {
 
 // view draws the field in `width` columns, with the cursor, or the placeholder when empty.
 func (in *input) view(width int, fg, dim, bg string, focused bool) string {
+	if width <= 0 {
+		return ""
+	}
 	l := newLine(bg)
 	if len(in.text) == 0 {
-		return l.add(dim, "").String()
+		if focused {
+			l.addStyled(bg, fg, false, " ")
+		}
+		return l.String()
 	}
 	// scroll so the cursor stays visible
 	start := 0
@@ -94,6 +100,9 @@ func (in *input) view(width int, fg, dim, bg string, focused bool) string {
 
 // viewWithPlaceholder is view, but shows placeholder (dim) when the field is empty.
 func (in *input) viewWithPlaceholder(width int, placeholder, fg, dim, bg string, focused bool) string {
+	if width <= 0 {
+		return ""
+	}
 	if len(in.text) > 0 {
 		return in.view(width, fg, dim, bg, focused)
 	}

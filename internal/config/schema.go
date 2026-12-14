@@ -258,14 +258,23 @@ func asMemSize(v any, path string) int64 {
 	case nil:
 		return 0
 	case int64:
+		if x == 0 {
+			return 0
+		}
 		if x > 0 {
 			return x
 		}
 	case float64:
+		if x == 0 {
+			return 0
+		}
 		if x > 0 && !math.IsInf(x, 0) && !math.IsNaN(x) {
 			return int64(math.Round(x))
 		}
 	case string:
+		if strings.TrimSpace(x) == "0" {
+			return 0
+		}
 		if n, ok := ParseMemSize(x); ok {
 			return n
 		}
@@ -285,7 +294,7 @@ func hostPortOf(mapping string) int {
 		host = parts[len(parts)-2]
 	}
 	n, err := strconv.Atoi(host)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > 65535 {
 		return 0
 	}
 	return n

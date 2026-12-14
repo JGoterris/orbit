@@ -181,14 +181,18 @@ func installClaude(command string) int {
 }
 
 func writeFileKeepingMode(file string, content []byte) error {
-	mode := fs.FileMode(0o644)
-	if st, err := os.Stat(file); err == nil {
+	target := file
+	if resolved, err := filepath.EvalSymlinks(file); err == nil {
+		target = resolved
+	}
+	mode := fs.FileMode(0o600)
+	if st, err := os.Stat(target); err == nil {
 		mode = st.Mode().Perm()
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
 	if err != nil {
 		return err
 	}
@@ -203,7 +207,7 @@ func writeFileKeepingMode(file string, content []byte) error {
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), file)
+	return os.Rename(tmp.Name(), target)
 }
 
 // ------------------------------------------------------------------ JSON
@@ -315,21 +319,40 @@ func setJSONEntry(doc []byte, section, name string, value any) ([]byte, error) {
 
 // ------------------------------------------------------------------ TOML (Codex)
 
-// writeCodexServer sets the [mcp_servers.orbit] table of Codex's config.toml, replacing the one there is.
+// tomlTableHeader extracts the table name from a TOML header line (ignoring inline comments), e.g.
+// `[mcp_servers.orbit] # comment` → `mcp_servers.orbit`.
+func tomlTableHeader(line string) (string, bool) {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "[") || strings.HasPrefix(t, "[[") {
+		return "", false
+	}
+	closeIdx := strings.IndexByte(t, ']')
+	if closeIdx <= 1 {
+		return "", false
+	}
+	rest := strings.TrimSpace(t[closeIdx+1:])
+	if rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", false
+	}
+	return strings.TrimSpace(t[1:closeIdx]), true
+}
+
+// writeCodexServer sets the [mcp_servers.orbit] table of Codex's config.toml, replacing command and args while
+// preserving other keys and subtables (such as [mcp_servers.orbit.env]).
 func writeCodexServer(doc []byte, command string) ([]byte, error) {
 	table := "[mcp_servers.orbit]\ncommand = " + strconv.Quote(command) + "\nargs = [\"mcp\"]\n"
 	lines := strings.SplitAfter(string(doc), "\n")
 	start, end := -1, len(lines)
 	for i, l := range lines {
-		t := strings.TrimSpace(l)
+		hdr, isHdr := tomlTableHeader(l)
 		if start < 0 {
-			if t == "[mcp_servers.orbit]" {
+			if isHdr && hdr == "mcp_servers.orbit" {
 				start = i
 			}
 			continue
 		}
-		// the table ends at the next one, other than its own subtables ([mcp_servers.orbit.env])
-		if strings.HasPrefix(t, "[") && !strings.HasPrefix(t, "[mcp_servers.orbit.") {
+		// stop at the next table header (including subtables like [mcp_servers.orbit.env], which must be kept untouched)
+		if isHdr || strings.HasPrefix(strings.TrimSpace(l), "[[") {
 			end = i
 			break
 		}
@@ -346,20 +369,31 @@ func writeCodexServer(doc []byte, command string) ([]byte, error) {
 		}
 		return []byte(text + table), nil
 	}
-	// keep what the table had beyond command and args (env, timeouts…)
+	// keep what [mcp_servers.orbit] itself had beyond command and args (timeouts, enabled…)
 	var kept []string
-	inArray := false // the continuation lines of an `args = [` that spans several
+	inArray := false // continuation lines of a multiline `args = [`
 	for _, l := range lines[start+1 : end] {
 		if inArray {
 			inArray = !strings.Contains(l, "]")
 			continue
 		}
-		key, value, _ := strings.Cut(l, "=")
-		if key = strings.TrimSpace(key); key != "command" && key != "args" {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "#") {
 			kept = append(kept, l)
 			continue
 		}
-		inArray = strings.Contains(value, "[") && !strings.Contains(value, "]")
+		key, value, hasEq := strings.Cut(l, "=")
+		key = strings.TrimSpace(key)
+		if !hasEq || (key != "command" && key != "args") {
+			kept = append(kept, l)
+			continue
+		}
+		if key == "args" {
+			val := strings.TrimSpace(value)
+			if strings.HasPrefix(val, "[") && !strings.Contains(val, "]") {
+				inArray = true
+			}
+		}
 	}
 	body := table + strings.Join(kept, "")
 	if end < len(lines) && !strings.HasSuffix(body, "\n\n") {

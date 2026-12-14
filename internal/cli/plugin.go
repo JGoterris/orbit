@@ -538,7 +538,7 @@ func pluginDoctor(names []string) int {
 // RunPluginCommand runs `orbit <plugin> args…` when the first word is a plugin that has a command. The arguments go
 // to the plugin as they are: orbit does not parse them. handled is false when it is not one.
 func RunPluginCommand(args []string) (code int, handled bool) {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") || slices.Contains(Subcommands, args[0]) {
+	if os.Getenv("ORBIT_NO_PLUGINS") != "" || len(args) == 0 || strings.HasPrefix(args[0], "-") || slices.Contains(Subcommands, args[0]) {
 		return 0, false
 	}
 	name := args[0]

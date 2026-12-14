@@ -122,30 +122,39 @@ func findShort(name string) *optSpec {
 // ParseArgs splits args into options and positionals. Like util.parseArgs in the TS version, options and
 // positionals may be interleaved, `--opt=value` and `-nVALUE` work, and `--` ends the options.
 func ParseArgs(args []string) (Options, []string, error) {
+	opts, pos, tail, err := parseArgsSplit(args)
+	if err != nil {
+		return opts, nil, err
+	}
+	return opts, append(pos, tail...), nil
+}
+
+// parseArgsSplit is ParseArgs keeping everything after `--` in tail, while still letting options that take a value
+// (like `--grep --`) consume `--` as their argument.
+func parseArgsSplit(args []string) (Options, []string, []string, error) {
 	var opts Options
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--":
-			pos = append(pos, args[i+1:]...)
-			return opts, pos, nil
+			return opts, pos, args[i+1:], nil
 		case strings.HasPrefix(a, "--"):
 			name, value, hasValue := strings.Cut(a[2:], "=")
 			spec := findLong(name)
 			if spec == nil {
-				return opts, nil, fmt.Errorf("unknown option '--%s'", name)
+				return opts, nil, nil, fmt.Errorf("unknown option '--%s'", name)
 			}
 			if !spec.takesValue {
 				if hasValue {
-					return opts, nil, fmt.Errorf("option '%s' does not take an argument", spec.describe())
+					return opts, nil, nil, fmt.Errorf("option '%s' does not take an argument", spec.describe())
 				}
 				spec.set(&opts, "")
 				continue
 			}
 			if !hasValue {
 				if i+1 >= len(args) {
-					return opts, nil, fmt.Errorf("option '%s' argument missing", spec.describe())
+					return opts, nil, nil, fmt.Errorf("option '%s' argument missing", spec.describe())
 				}
 				i++
 				value = args[i]
@@ -156,7 +165,7 @@ func ParseArgs(args []string) (Options, []string, error) {
 			for j := 1; j < len(a); j++ {
 				spec := findShort(string(a[j]))
 				if spec == nil {
-					return opts, nil, fmt.Errorf("unknown option '-%c'", a[j])
+					return opts, nil, nil, fmt.Errorf("unknown option '-%c'", a[j])
 				}
 				if !spec.takesValue {
 					spec.set(&opts, "")
@@ -168,7 +177,7 @@ func ParseArgs(args []string) (Options, []string, error) {
 					i++
 					spec.set(&opts, args[i])
 				} else {
-					return opts, nil, fmt.Errorf("option '%s' argument missing", spec.describe())
+					return opts, nil, nil, fmt.Errorf("option '%s' argument missing", spec.describe())
 				}
 				break
 			}
@@ -176,5 +185,5 @@ func ParseArgs(args []string) (Options, []string, error) {
 			pos = append(pos, a)
 		}
 	}
-	return opts, pos, nil
+	return opts, pos, nil, nil
 }

@@ -2,9 +2,13 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JGoterris/orbit/internal/projects"
 )
 
 func TestParseArgsOptions(t *testing.T) {
@@ -217,5 +221,35 @@ func TestProjectAndAllFlags(t *testing.T) {
 		if _, err := Parse(args); !errors.As(err, &ue) {
 			t.Errorf("%v should be a usage error, got %v", args, err)
 		}
+	}
+}
+
+func TestParseOptionTakingDashDashValue(t *testing.T) {
+	inv, err := Parse([]string{"logs", "--grep", "--", "api"})
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if inv.Sub != "logs" || inv.Options.Grep != "--" || !reflect.DeepEqual(inv.Rest, []string{"api"}) {
+		t.Fatalf("inv = %+v", inv)
+	}
+}
+
+func TestResolveProjectRejectsEmptyAndPrefersExactRemembered(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if _, err := ResolveProject(""); err == nil {
+		t.Fatal("ResolveProject(\"\") should fail")
+	}
+	if _, err := ResolveProject("   "); err == nil {
+		t.Fatal("ResolveProject(\"   \") should fail")
+	}
+	dir := filepath.Join(t.TempDir(), "api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projects.Register(dir, "api", 1)
+	got, err := ResolveProject("api")
+	if err != nil || got.Root != dir {
+		t.Fatalf("ResolveProject(\"api\") = %+v, %v; want %q", got, err, dir)
 	}
 }

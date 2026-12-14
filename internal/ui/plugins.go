@@ -97,6 +97,19 @@ var reservedKeys = map[string]bool{
 	"pgup": true, "pgdown": true, "ctrl+d": true, "ctrl+u": true, "/": true, "ctrl+r": true, "[": true, "]": true,
 }
 
+func isGlobalPluginKey(key string) bool {
+	if strings.HasPrefix(key, "alt+") {
+		return true
+	}
+	if len(key) >= 2 && key[0] == 'f' {
+		switch key[1:] {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12":
+			return true
+		}
+	}
+	return false
+}
+
 // ResolvePluginKeys gives every action of the plugins its key: the manifest's, or the one the user set
 // (`keys` of config.json, "none" removes it). An action loses its key when it is one orbit keeps or when another
 // action of the same scope has it; problems say why, so `orbit plugin doctor` can tell.
@@ -123,6 +136,9 @@ func ResolvePluginKeys(infos []plugins.Info, overrides map[string]string) (actio
 				switch {
 				case reservedKeys[key]:
 					problems = append(problems, fmt.Sprintf("%s: %q is a key of orbit", id, key))
+					key = ""
+				case a.Scope.View == "" && !isGlobalPluginKey(key):
+					problems = append(problems, fmt.Sprintf("%s: %q works in every view, so it must be alt+<key> or f1-f12", id, key))
 					key = ""
 				case taken[scope] != "":
 					problems = append(problems, fmt.Sprintf("%s: %q is already used by %s", id, key, taken[scope]))
@@ -251,6 +267,7 @@ func (m *Model) pluginContext(vd viewDef) protocol.Context {
 }
 
 type pluginDataMsg struct {
+	gen  int
 	key  string
 	req  int
 	data protocol.ViewData
@@ -258,6 +275,7 @@ type pluginDataMsg struct {
 }
 
 type pluginSectionsMsg struct {
+	gen      int
 	key      string
 	sections []protocol.Section
 	err      error
@@ -273,10 +291,10 @@ func (m *Model) pluginLoadPane(vd viewDef, def protocol.Pane) tea.Cmd {
 	ctx := m.pluginContext(vd)
 	ctx.Width = pn.width
 	pn.reqWidth = pn.width
-	host := m.sup.Plugins()
+	host, gen := m.sup.Plugins(), m.gen
 	return func() tea.Msg {
 		d, err := host.Data(plugin, protocol.ViewDataParams{View: view, Pane: def.ID, Context: ctx})
-		return pluginDataMsg{key: pn.key, req: req, data: d, err: err}
+		return pluginDataMsg{gen: gen, key: pn.key, req: req, data: d, err: err}
 	}
 }
 
@@ -624,10 +642,10 @@ func (m *Model) pluginLoadSections() tea.Cmd {
 				continue
 			}
 			m.plug.sectionsReq[key] = true
-			plugin, section, service := info.Name, s.ID, m.selected
+			plugin, section, service, gen := info.Name, s.ID, m.selected, m.gen
 			cmds = append(cmds, func() tea.Msg {
 				out, err := host.Sections(plugin, protocol.SectionsParams{Service: service, Section: section})
-				return pluginSectionsMsg{key: key, sections: out, err: err}
+				return pluginSectionsMsg{gen: gen, key: key, sections: out, err: err}
 			})
 		}
 	}

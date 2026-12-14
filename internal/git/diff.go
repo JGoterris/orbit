@@ -29,10 +29,24 @@ type DiffFile struct {
 }
 
 var diffGitRe = regexp.MustCompile(`^diff --git a/(.*) b/(.*)$`)
-var hunkRe = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)`)
+var hunkRe = regexp.MustCompile(`^@{2,}\s+-(\d+)(?:,\d+)?(?:\s+-\d+(?:,\d+)?)*\s+\+(\d+)`)
+
+// unquoteGitPath decodes git's C-style quoted paths (e.g. `"b/caf\303\251.txt"`) and trims trailing tabs.
+func unquoteGitPath(p string) string {
+	p = strings.TrimRight(p, "\t")
+	if len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+		if u, err := strconv.Unquote(p); err == nil {
+			p = u
+		}
+	}
+	if strings.HasPrefix(p, "a/") || strings.HasPrefix(p, "b/") {
+		p = p[2:]
+	}
+	return p
+}
 
 func filePath(header []string) string {
-	var plus, minus string
+	var plus, minus, renameTo string
 	for _, l := range header {
 		if strings.HasPrefix(l, "+++ ") && plus == "" {
 			plus = l[4:]
@@ -40,27 +54,37 @@ func filePath(header []string) string {
 		if strings.HasPrefix(l, "--- ") && minus == "" {
 			minus = l[4:]
 		}
+		if strings.HasPrefix(l, "rename to ") && renameTo == "" {
+			renameTo = l[len("rename to "):]
+		}
 	}
 	pick := plus
 	if pick == "" || pick == "/dev/null" {
 		pick = minus
 	}
 	if pick != "" && pick != "/dev/null" {
-		if strings.HasPrefix(pick, "a/") || strings.HasPrefix(pick, "b/") {
-			pick = pick[2:]
-		}
-		return pick
+		return unquoteGitPath(pick)
+	}
+	if renameTo != "" {
+		return unquoteGitPath(renameTo)
 	}
 	if len(header) > 0 {
-		if m := diffGitRe.FindStringSubmatch(header[0]); m != nil {
-			return m[2]
+		h0 := header[0]
+		if rest, ok := strings.CutPrefix(h0, "diff --cc "); ok {
+			return unquoteGitPath(rest)
 		}
-		return header[0]
+		if rest, ok := strings.CutPrefix(h0, "diff --combined "); ok {
+			return unquoteGitPath(rest)
+		}
+		if m := diffGitRe.FindStringSubmatch(h0); m != nil {
+			return unquoteGitPath(m[2])
+		}
+		return h0
 	}
 	return ""
 }
 
-// ParseDiff parses unified diff text (`git diff`, `git show`) into files and hunks.
+// ParseDiff parses unified and combined diff text (`git diff`, `git show`) into files and hunks.
 func ParseDiff(text string) []DiffFile {
 	var files []DiffFile
 	lines := strings.Split(text, "\n")
@@ -70,7 +94,9 @@ func ParseDiff(text string) []DiffFile {
 	for _, rawLine := range lines {
 		line := strings.TrimRight(rawLine, "\r")
 		switch {
-		case strings.HasPrefix(line, "diff --git "):
+		case strings.HasPrefix(line, "diff --git "),
+			strings.HasPrefix(line, "diff --cc "),
+			strings.HasPrefix(line, "diff --combined "):
 			files = append(files, DiffFile{Header: []string{line}})
 		case len(files) == 0:
 			continue

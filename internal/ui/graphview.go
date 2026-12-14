@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strings"
 
 	"github.com/JGoterris/orbit/internal/core/metrics"
@@ -13,13 +14,17 @@ import (
 // graphLayout is the layout of the current config's dependency graph, cached until the graph changes.
 func (m *Model) graphLayout() *graphlayout.Layout {
 	deps := m.sup.Deps()
-	key := len(deps.Names)
+	h := fnv.New64a()
 	for _, n := range deps.Names {
-		key = key*31 + len(n) + len(deps.Deps[n])*7
+		h.Write([]byte(n))
+		h.Write([]byte{0})
 		for _, d := range deps.Deps[n] {
-			key = key*31 + len(d)
+			h.Write([]byte(d))
+			h.Write([]byte{1})
 		}
+		h.Write([]byte{2})
 	}
+	key := h.Sum64()
 	if m.layout == nil || m.layoutKey != key {
 		m.layout = graphlayout.LayoutGraph(deps, deps.Names)
 		m.layoutKey = key
@@ -86,7 +91,7 @@ func (m *Model) renderGraph(w, h int, focused bool) []string {
 	grid := graphlayout.Paint(layout, graphlayout.PaintOptions{
 		Text: p.Text, DefaultEdge: p.Edge,
 		EdgeColor: func(edge string) string {
-			dep, dependent, _ := strings.Cut(edge, ">")
+			dep, dependent, _ := graphlayout.SplitEdgeKey(edge)
 			if upstream[dep] && (dependent == m.selected || upstream[dependent]) {
 				return p.Upstream
 			}

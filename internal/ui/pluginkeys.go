@@ -211,12 +211,14 @@ type pluginDialog struct {
 }
 
 type pluginOptionsMsg struct {
+	gen     int
 	d       *pluginDialog
 	options []protocol.Option
 	err     error
 }
 
 type pluginInvokedMsg struct {
+	gen    int
 	plugin string
 	title  string
 	res    protocol.InvokeResult
@@ -280,11 +282,11 @@ func (m *Model) pluginDialogAdvance() tea.Cmd {
 			return nil
 		}
 		d.loading, d.options = true, nil
-		host := m.sup.Plugins()
+		host, gen := m.sup.Plugins(), m.gen
 		req := protocol.OptionsParams{Action: d.def.ID, Input: in.Name, Context: d.ctx}
 		return func() tea.Msg {
 			opts, err := host.Options(d.plugin, req)
-			return pluginOptionsMsg{d: d, options: opts, err: err}
+			return pluginOptionsMsg{gen: gen, d: d, options: opts, err: err}
 		}
 	}
 	if d.def.Confirm != nil && !d.confirmed {
@@ -299,11 +301,11 @@ func (m *Model) pluginDialogAdvance() tea.Cmd {
 
 func (m *Model) pluginInvoke(d *pluginDialog) tea.Cmd {
 	m.plug.running = d.plugin + ": " + d.def.Title
-	host := m.sup.Plugins()
+	host, gen := m.sup.Plugins(), m.gen
 	req := protocol.InvokeParams{Action: d.def.ID, Context: d.ctx, Inputs: d.values}
 	return func() tea.Msg {
 		res, err := host.Invoke(d.plugin, req)
-		return pluginInvokedMsg{plugin: d.plugin, title: d.def.Title, res: res, err: err}
+		return pluginInvokedMsg{gen: gen, plugin: d.plugin, title: d.def.Title, res: res, err: err}
 	}
 }
 

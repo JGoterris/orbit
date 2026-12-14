@@ -137,8 +137,9 @@ func (m *Model) commands() []command {
 
 func (m *Model) restartAll() tea.Cmd {
 	sup := m.sup
+	names := m.names()
 	return m.op(func() {
-		for _, n := range m.names() {
+		for _, n := range names {
 			if sup.IsUp(n) {
 				sup.Restart(n)
 			}

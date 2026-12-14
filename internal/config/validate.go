@@ -121,7 +121,8 @@ func UnknownKeys(doc any) []UnknownKey {
 			if kind != "" {
 				for _, b := range branches {
 					b = resolveRef(b, root)
-					if t, _ := b.Get("type").(string); t == kind {
+					t, _ := b.Get("type").(string)
+					if t == kind || (t == "" && (b.Has("oneOf") || b.Has("anyOf"))) {
 						walk(value, b, path)
 					}
 				}

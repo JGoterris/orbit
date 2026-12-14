@@ -9,14 +9,15 @@ import (
 type Repo struct {
 	Root string
 
-	mu       sync.Mutex
-	status   *Status
-	branches []BranchInfo
-	commits  []CommitInfo
-	stashes  []StashInfo
-	pending  chan struct{} // closed when the refresh in flight is over
-	again    string        // "", "status" or "all": one more run requested while one was in flight
-	version  int
+	mu          sync.Mutex
+	status      *Status
+	branches    []BranchInfo
+	commits     []CommitInfo
+	stashes     []StashInfo
+	pending     chan struct{} // closed when the refresh in flight is over
+	nextPending chan struct{} // closed when the coalesced follow-up refresh is over
+	again       string        // "", "status" or "all": one more run requested while one was in flight
+	version     int
 }
 
 // NewRepo watches the repository at root.
@@ -51,7 +52,7 @@ func (r *Repo) Snapshot() Snapshot {
 }
 
 // Refresh refreshes the cheap part (status: what "status" says) or everything ("all"). Concurrent calls are
-// coalesced into one more run; it returns when the run it joined is over.
+// coalesced into one follow-up run and wait until that fresh run completes.
 func (r *Repo) Refresh(what string) {
 	r.mu.Lock()
 	if r.pending != nil {
@@ -60,25 +61,33 @@ func (r *Repo) Refresh(what string) {
 		} else {
 			r.again = "status"
 		}
-		done := r.pending
+		if r.nextPending == nil {
+			r.nextPending = make(chan struct{})
+		}
+		waitOn := r.nextPending
 		r.mu.Unlock()
-		<-done
+		<-waitOn
 		return
 	}
 	done := make(chan struct{})
 	r.pending = done
 	r.mu.Unlock()
 
-	r.load(what)
-
-	r.mu.Lock()
-	r.pending = nil
-	next := r.again
-	r.again = ""
-	r.mu.Unlock()
-	close(done)
-	if next != "" {
-		go r.Refresh(next)
+	for {
+		r.load(what)
+		r.mu.Lock()
+		close(done)
+		if r.again == "" {
+			r.pending = nil
+			r.mu.Unlock()
+			return
+		}
+		what = r.again
+		done = r.nextPending
+		r.pending = done
+		r.again = ""
+		r.nextPending = nil
+		r.mu.Unlock()
 	}
 }
 

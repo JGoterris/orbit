@@ -340,7 +340,7 @@ func (r *ComposeRunner) base() []string {
 
 // currentID is the service's container, also when it already exited.
 func (r *ComposeRunner) currentID() string {
-	res := proc.Exec(append(r.base(), "ps", "-a", "-q", r.svc.ComposeService), proc.Options{Timeout: 10 * time.Second})
+	res := proc.Exec(append(r.base(), "ps", "-a", "-q", r.svc.ComposeService), proc.Options{Dir: r.svc.Cwd, Timeout: 10 * time.Second})
 	if res.Code != 0 {
 		return ""
 	}

@@ -261,8 +261,9 @@ type Model struct {
 	themeName    string
 	savedTheme   string
 
-	consoles *console.Manager
-	console  *consoleState
+	consoles        *console.Manager
+	console         *consoleState
+	watchedConsoles map[*console.Session]bool
 
 	reload *reloadOffer
 
@@ -279,7 +280,7 @@ type Model struct {
 	}
 
 	layout    *graphlayout.Layout
-	layoutKey int
+	layoutKey uint64
 
 	history    []resources.Bucket
 	historyFor string
@@ -301,6 +302,7 @@ type Model struct {
 	pendingSeen string
 
 	quitting bool
+	gen      int
 
 	plug pluginUI
 }
@@ -333,8 +335,9 @@ func New(opts Options) *Model {
 		wrap: true, fold: true, expanded: map[int]bool{}, barKind: "filter",
 		sidebarDelta: map[string]int{},
 		themeName:    initial, savedTheme: initial,
-		consoles:   console.NewManager(),
-		lastStatus: map[string]supervisor.Status{}, lastRes: map[string]resReport{},
+		consoles:        console.NewManager(),
+		watchedConsoles: map[*console.Session]bool{},
+		lastStatus:      map[string]supervisor.Status{}, lastRes: map[string]resReport{},
 	}
 	m.initPlugins()
 	for _, n := range order {
@@ -369,6 +372,7 @@ type openURLMsg struct {
 	ok  bool
 }
 type reloadDoneMsg struct {
+	gen  int
 	diff config.ConfigDiff
 	err  error
 }
@@ -383,6 +387,8 @@ type projectSwitchedMsg struct {
 }
 type projectSwitchFailedMsg struct{ err error }
 type consoleExitMsg struct {
+	gen     int
+	session *console.Session
 	name    string
 	code    int
 	elapsed time.Duration
@@ -390,10 +396,12 @@ type consoleExitMsg struct {
 
 // taskDepsMsg: the services a task depends on were started (ok: all of them are ready).
 type taskDepsMsg struct {
+	gen  int
 	name string
 	ok   bool
 }
 type historyMsg struct {
+	gen     int
 	name    string
 	rng     resources.Range
 	buckets []resources.Bucket

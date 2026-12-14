@@ -22,7 +22,7 @@ func Run(opts Options) error {
 	if _, plain := os.LookupEnv("NO_COLOR"); !plain {
 		lipgloss.SetColorProfile(termenv.TrueColor)
 	}
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(m, tea.WithOutput(ttyOut), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	var mu sync.Mutex
 	stop := Attach(p, opts)
 	defer func() { mu.Lock(); stop(); mu.Unlock() }()
@@ -49,17 +49,21 @@ func Attach(p *tea.Program, opts Options) (stop func()) {
 	sup := opts.Sup
 	var mu sync.Mutex
 	var timer *time.Timer
+	var stopped bool
 	bump := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if timer != nil {
+		if stopped || timer != nil {
 			return
 		}
 		timer = time.AfterFunc(50*time.Millisecond, func() {
 			mu.Lock()
 			timer = nil
+			isStopped := stopped
 			mu.Unlock()
-			p.Send(refreshMsg{})
+			if !isStopped {
+				p.Send(refreshMsg{})
+			}
 		})
 	}
 	// state changes go through a queue: a slow UI must never hold up the supervisor
@@ -107,14 +111,16 @@ func Attach(p *tea.Program, opts Options) (stop func()) {
 		sup.OnConfigPending(func(*supervisor.PendingConfig) { bump() }),
 	}
 	return func() {
+		mu.Lock()
+		stopped = true
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		mu.Unlock()
 		for _, c := range cancels {
 			c()
 		}
 		close(done)
-		mu.Lock()
-		if timer != nil {
-			timer.Stop()
-		}
-		mu.Unlock()
 	}
 }

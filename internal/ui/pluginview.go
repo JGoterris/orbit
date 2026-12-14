@@ -109,6 +109,9 @@ func (m *Model) renderPluginDown(vd viewDef, info plugins.Info, W, H int) []stri
 }
 
 func wrapText(s string, width int) []string {
+	if width <= 0 {
+		return strings.Split(s, "\n")
+	}
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
 		words := strings.Fields(para)
@@ -124,13 +127,33 @@ func wrapText(s string, width int) []string {
 				cur = w
 			}
 			for ansi.StringWidth(cur) > width {
-				out = append(out, ansi.Truncate(cur, width, ""))
-				cur = ansi.Cut(cur, width, ansi.StringWidth(cur))
+				head, rest := splitAtWidth(cur, width)
+				out = append(out, head)
+				cur = rest
 			}
 		}
 		out = append(out, cur)
 	}
 	return out
+}
+
+// splitAtWidth splits s into a prefix fitting within width cells (always at least one rune to guarantee progress)
+// and the remainder.
+func splitAtWidth(s string, width int) (head, rest string) {
+	col := 0
+	cut := 0
+	for i, r := range s {
+		rw := ansi.StringWidth(string(r))
+		if cut > 0 && col+rw > width {
+			return s[:cut], s[cut:]
+		}
+		col += rw
+		cut = i + len(string(r))
+		if col >= width {
+			return s[:cut], s[cut:]
+		}
+	}
+	return s, ""
 }
 
 // wrapSpans breaks a line of spans into lines of at most width columns, at a space when it can. The lines after the
@@ -543,8 +566,9 @@ func (m *Model) pluginListRows(pn *pluginPane, avail int) (rows, more []listRow)
 			parts := wrapSpans([]protocol.Span{{Text: rest}}, max(10, avail-indent))
 			if len(parts) > maxRowLines-1 {
 				parts = parts[:maxRowLines-1]
-				last := parts[len(parts)-1]
-				last[len(last)-1].Text = strings.TrimRight(ansi.Truncate(last[len(last)-1].Text, max(1, avail-indent-1), ""), " ") + "…"
+				if last := parts[len(parts)-1]; len(last) > 0 {
+					last[len(last)-1].Text = strings.TrimRight(ansi.Truncate(last[len(last)-1].Text, max(1, avail-indent-1), ""), " ") + "…"
+				}
 			}
 			for _, part := range parts {
 				text := spansText(part)

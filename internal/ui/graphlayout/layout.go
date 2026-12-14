@@ -9,6 +9,7 @@ package graphlayout
 import (
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -80,8 +81,13 @@ const (
 	maxSweep = 6
 )
 
-// EdgeKey names the edge dep -> dependent.
-func EdgeKey(dep, dependent string) string { return dep + ">" + dependent }
+// EdgeKey names the edge dep -> dependent using a null separator so service names containing ">" never collide.
+func EdgeKey(dep, dependent string) string { return dep + "\x00" + dependent }
+
+// SplitEdgeKey splits an EdgeKey back into dependency and dependent service names.
+func SplitEdgeKey(edge string) (dep, dependent string, ok bool) {
+	return strings.Cut(edge, "\x00")
+}
 
 func nameWidth(s string) int { return ansi.StringWidth(s) }
 

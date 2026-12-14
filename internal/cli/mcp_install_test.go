@@ -122,3 +122,47 @@ func TestMCPInstallWritesTheAgentConfig(t *testing.T) {
 		t.Fatal("an unknown agent was accepted")
 	}
 }
+
+func TestWriteCodexServerPreservesSubtableAndComments(t *testing.T) {
+	doc := "[mcp_servers.orbit] # managed\ncommand = \"/opt/[odd]/orbit\"\nargs = [\"old\"]\n\n[mcp_servers.orbit.env]\ncommand = \"keep-me\"\nargs = [\"keep\"]\n"
+	out, _ := writeCodexServer([]byte(doc), "orbit")
+	s := string(out)
+	if !strings.Contains(s, "[mcp_servers.orbit.env]\ncommand = \"keep-me\"\nargs = [\"keep\"]\n") {
+		t.Fatalf("subtable was corrupted:\n%s", s)
+	}
+	if strings.Count(s, "[mcp_servers.orbit]") != 1 {
+		t.Fatalf("expected single orbit table header:\n%s", s)
+	}
+	if !strings.Contains(s, "command = \"orbit\"\nargs = [\"mcp\"]\n") {
+		t.Fatalf("missing updated command/args:\n%s", s)
+	}
+}
+
+func TestWriteFileKeepingModePreservesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require privileges on Windows")
+	}
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	link := filepath.Join(dir, "link.json")
+	if err := os.WriteFile(real, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileKeepingMode(link, []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced with a regular file")
+	}
+	got, err := os.ReadFile(real)
+	if err != nil || string(got) != `{"ok":true}` {
+		t.Fatalf("real target content = %q, %v", got, err)
+	}
+}

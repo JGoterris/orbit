@@ -112,19 +112,23 @@ func ExecContext(ctx context.Context, argv []string, opts Options) Result {
 }
 
 // IsPortOpen reports whether something accepts connections on host:port.
+// When host is empty, both 127.0.0.1 and ::1 are probed.
 func IsPortOpen(port int, host string, timeout time.Duration) bool {
-	if host == "" {
-		host = "127.0.0.1"
-	}
 	if timeout <= 0 {
 		timeout = 800 * time.Millisecond
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), timeout)
-	if err != nil {
-		return false
+	hosts := []string{host}
+	if host == "" {
+		hosts = []string{"127.0.0.1", "::1"}
 	}
-	conn.Close()
-	return true
+	for _, h := range hosts {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(h, strconv.Itoa(port)), timeout)
+		if err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
 }
 
 // validateOpenURL accepts only well-formed http/https URLs without control characters or quotes.
