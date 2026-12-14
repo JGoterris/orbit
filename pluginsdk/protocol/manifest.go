@@ -53,12 +53,12 @@ type View struct {
 	Panes   []Pane `yaml:"panes" json:"panes"`
 }
 
-// Pane is a panel of a view, laid out left to right in the order they are declared.
+// Pane is a panel of a view: the first one goes on the left, and the rest are stacked vertically on its right.
 type Pane struct {
 	ID     string `yaml:"id" json:"id"`
 	Widget string `yaml:"widget" json:"widget"`
 	Title  string `yaml:"title,omitempty" json:"title,omitempty"`
-	// Weight is the share of the width (default 1)
+	// Weight is the share of the space (default 1): width for the first pane, height for each stacked pane on the right.
 	Weight int `yaml:"weight,omitempty" json:"weight,omitempty"`
 	// Bind is another pane of the view: this one is asked again whenever the selection of that one changes
 	Bind string `yaml:"bind,omitempty" json:"bind,omitempty"`

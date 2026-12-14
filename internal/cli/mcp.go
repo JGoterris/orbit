@@ -187,11 +187,12 @@ func served(cfg *config.OrbitConfig) (*ipc.Client, *config.OrbitConfig) {
 	if client == nil {
 		return nil, cfg
 	}
-	var hello ipc.Hello
-	if client.Call(ipc.MethodHello, nil, &hello) == nil && hello.Config != nil {
-		return client, hello.Config
+	hello, err := client.Hello(2 * time.Second)
+	if err != nil {
+		client.Close()
+		return nil, cfg
 	}
-	return client, cfg
+	return client, hello.Config
 }
 
 // ensureServed is served, starting an orbit daemon for the project when nothing runs it.

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -118,7 +119,7 @@ func TestBuildTreeMergesSingleChildFoldersAndFolds(t *testing.T) {
 		if r.Dir {
 			kind = "d"
 		}
-		got = append(got, kind+":"+r.Name+":"+itoa(r.Depth))
+		got = append(got, kind+":"+r.Name+":"+strconv.Itoa(r.Depth))
 	}
 	want := []string{"d:src:0", "d:core:1", "f:x.go:2", "d:ui/views:1", "f:a.go:2", "f:b.go:2", "f:README.md:0", "f:z.txt:0"}
 	if !reflect.DeepEqual(got, want) {

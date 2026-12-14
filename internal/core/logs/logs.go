@@ -116,7 +116,7 @@ func Matcher(filter string) func(Line) bool {
 	}
 	f := strings.ToLower(filter)
 	return func(l Line) bool {
-		return strings.Contains(strings.ToLower(l.Text), f) || strings.Contains(l.Service, f)
+		return strings.Contains(strings.ToLower(l.Text), f) || strings.Contains(strings.ToLower(l.Service), f)
 	}
 }
 
@@ -341,6 +341,13 @@ func (s *Store) Clear(service string) {
 		s.traces.Reset(service)
 		if r := s.perService[service]; r != nil {
 			r.Clear()
+		}
+		kept := s.all.Items()
+		s.all.Clear()
+		for _, p := range kept {
+			if p.Service != service {
+				s.all.Push(p)
+			}
 		}
 	}
 	s.seq++

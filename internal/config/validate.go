@@ -110,7 +110,7 @@ func UnknownKeys(doc any) []UnknownKey {
 	walk = func(value any, s *Map, path string) {
 		s = resolveRef(s, root)
 		branches := append(schemaList(s, "oneOf"), schemaList(s, "anyOf")...)
-		if len(branches) > 0 {
+		if len(branches) > 0 && !s.Has("properties") {
 			// follow the branch that describes this kind of value (mapping or list); scalars have no keys to check
 			kind := ""
 			if _, ok := value.([]any); ok {

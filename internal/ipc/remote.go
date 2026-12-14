@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -53,19 +52,10 @@ func ConnectRemote(path string) (*Remote, error) {
 	if err != nil {
 		return nil, err
 	}
-	var hello Hello
-	if err := client.CallWithin(2*time.Second, MethodHello, nil, &hello); err != nil {
+	hello, err := client.Hello(2 * time.Second)
+	if err != nil {
 		client.Close()
 		return nil, err
-	}
-	if hello.Protocol != Protocol {
-		client.Close()
-		return nil, fmt.Errorf("the running orbit (v%s) speaks protocol %d, this one speaks %d: run `orbit down` and try again",
-			hello.Version, hello.Protocol, Protocol)
-	}
-	if hello.Config == nil {
-		client.Close()
-		return nil, fmt.Errorf("orbit returned an empty config in hello")
 	}
 	r := &Remote{client: client, Hello: hello, logStore: logs.NewStore(0, 0), states: map[string]supervisor.ServiceState{}}
 	r.plugins = newRemotePlugins(client, hello.Plugins, hello.Badges)
@@ -318,8 +308,9 @@ func (r *Remote) apply(m Message) {
 	}
 }
 
-// setConfig: the daemon applied a new config: services come and go, the graph is recomputed.
-func (r *Remote) setConfig(cfg *config.OrbitConfig, diff config.ConfigDiff) {
+// syncConfig updates the mirrored config/graph/states without emitting configBus (used when Reload returns the new
+// config synchronously before NotifyConfig arrives).
+func (r *Remote) syncConfig(cfg *config.OrbitConfig) {
 	r.mu.Lock()
 	prev := r.cfg
 	r.cfg = cfg
@@ -337,6 +328,11 @@ func (r *Remote) setConfig(cfg *config.OrbitConfig, diff config.ConfigDiff) {
 	}
 	r.pending = nil
 	r.mu.Unlock()
+}
+
+// setConfig: the daemon applied a new config: services come and go, the graph is recomputed.
+func (r *Remote) setConfig(cfg *config.OrbitConfig, diff config.ConfigDiff) {
+	r.syncConfig(cfg)
 	r.configBus.Emit(diff)
 	r.changeBus.Emit("")
 }
@@ -346,17 +342,25 @@ func (r *Remote) Reload(next *config.OrbitConfig) (config.ConfigDiff, error) {
 		return r.ReloadProfiles(next.Profiles)
 	}
 	var res struct {
-		Diff config.ConfigDiff `json:"diff"`
+		Diff   config.ConfigDiff   `json:"diff"`
+		Config *config.OrbitConfig `json:"config"`
 	}
 	err := r.client.Call(MethodReload, map[string]any{}, &res)
+	if err == nil && res.Config != nil {
+		r.syncConfig(res.Config)
+	}
 	return res.Diff, err
 }
 
 func (r *Remote) ReloadProfiles(profiles []string) (config.ConfigDiff, error) {
 	var res struct {
-		Diff config.ConfigDiff `json:"diff"`
+		Diff   config.ConfigDiff   `json:"diff"`
+		Config *config.OrbitConfig `json:"config"`
 	}
 	err := r.client.Call(MethodReload, map[string]any{"profiles": orEmptyNames(profiles)}, &res)
+	if err == nil && res.Config != nil {
+		r.syncConfig(res.Config)
+	}
 	return res.Diff, err
 }
 
@@ -374,10 +378,22 @@ func (r *Remote) ok(method string, names []string) bool {
 
 func (r *Remote) Start(name string) bool { return r.ok(MethodStart, []string{name}) }
 
-// Stop stops a service (and its dependents first: the daemon decides).
-func (r *Remote) Stop(name string, _ supervisor.StopOptions) { r.ok(MethodStop, []string{name}) }
-func (r *Remote) Restart(name string) bool                   { return r.ok(MethodRestart, []string{name}) }
-func (r *Remote) Toggle(name string)                         { r.ok(MethodToggle, []string{name}) }
+// Stop stops a service (propagating StopOptions to the daemon).
+func (r *Remote) Stop(name string, opts supervisor.StopOptions) {
+	p := map[string]any{"services": []string{name}}
+	if opts.NoDependents {
+		p["noDependents"] = true
+	}
+	if opts.KeepAdopted {
+		p["keepAdopted"] = true
+	}
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	_ = r.client.Call(MethodStop, p, &res)
+}
+func (r *Remote) Restart(name string) bool { return r.ok(MethodRestart, []string{name}) }
+func (r *Remote) Toggle(name string)       { r.ok(MethodToggle, []string{name}) }
 
 func (r *Remote) StartMany(names []string) {
 	if len(names) > 0 {
@@ -388,17 +404,24 @@ func (r *Remote) StartMany(names []string) {
 func (r *Remote) StartAll() { r.client.Call(MethodStartAll, nil, nil) }
 func (r *Remote) StopAll()  { r.client.Call(MethodStopAll, nil, nil) }
 
-// ToggleWatch asks the daemon to pause / resume watching; the state change that follows updates the mirror.
+// ToggleWatch asks the daemon to pause / resume watching and synchronizes the mirrored watch state.
 func (r *Remote) ToggleWatch(name string) string {
-	w := r.State(name).Watch
-	if w == "" {
+	var res struct {
+		Watch *string `json:"watch"`
+	}
+	if err := r.client.CallWithin(2*time.Second, MethodToggleWatch, map[string]any{"service": name}, &res); err != nil {
 		return ""
 	}
-	go r.client.Call(MethodToggleWatch, map[string]any{"service": name}, nil)
-	if w == "paused" {
-		return "active"
+	if res.Watch == nil {
+		return ""
 	}
-	return "paused"
+	r.mu.Lock()
+	if st, ok := r.states[name]; ok {
+		st.Watch = *res.Watch
+		r.states[name] = st
+	}
+	r.mu.Unlock()
+	return *res.Watch
 }
 
 func (r *Remote) ClearLogs(name string) {

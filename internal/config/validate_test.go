@@ -310,3 +310,27 @@ func TestRemovedComposeServiceExcludedFromPortRefs(t *testing.T) {
 		t.Fatalf("web auto port was not assigned: %+v", cfg.Services["web"])
 	}
 }
+
+func TestHealthMutualExclusionAndProfileExtensionKeys(t *testing.T) {
+	badDir := orbitYAML(t, "services:\n  api:\n    cmd: sleep 1\n    health: { http: 'http://localhost:8080', tcp: 8080 }\n")
+	if _, err := LoadConfig(LoadOptions{Dir: badDir, Env: noEnv}); err == nil || !strings.Contains(err.Error(), "only specify one") {
+		t.Fatalf("expected mutual exclusion error, got %v", err)
+	}
+
+	// UnknownKeys still checks properties inside health even though health has a oneOf constraint
+	doc := yamlDoc(t, "services:\n  api:\n    cmd: sleep 1\n    health: { http: 'http://localhost:8080', intervall: 1s }\n")
+	got := UnknownKeys(doc)
+	if len(got) != 1 || got[0].Key != "intervall" || got[0].Suggestion != "interval" {
+		t.Fatalf("UnknownKeys(health) = %+v", got)
+	}
+
+	// x-* extension keys inside a profile are allowed
+	profDir := orbitYAML(t, "services:\n  api: { cmd: sleep 1 }\nprofiles:\n  dev:\n    x-note: ok\n    services:\n      api: { cmd: sleep 2 }\n")
+	cfg, err := LoadConfig(LoadOptions{Dir: profDir, Env: noEnv, Profiles: []string{"dev"}, ProfilesSet: true})
+	if err != nil {
+		t.Fatalf("profile with x-* failed: %v", err)
+	}
+	if cfg.Services["api"].Cmd != "sleep 2" {
+		t.Fatalf("cmd = %q", cfg.Services["api"].Cmd)
+	}
+}

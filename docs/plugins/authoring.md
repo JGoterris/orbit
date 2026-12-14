@@ -114,7 +114,7 @@ its services are marked as down.
 
 `cli: { command: [./orbit-weather] }` makes `orbit weather …` run it, with the arguments as typed, in the current
 folder, and its exit code is orbit's. The environment has `ORBIT_BIN` (the running orbit: `orbit status --json`,
-`orbit ctl restart api`… work from there), `ORBIT_PROJECT_DIR`, `ORBIT_PLUGIN_DIR`, `ORBIT_PLUGIN_CONFIG` and
+`orbit ctl restart api`… work from there), `ORBIT_PLUGIN`, `ORBIT_PROJECT_DIR`, `ORBIT_PLUGIN_DIR`, `ORBIT_PLUGIN_CONFIG` and
 `ORBIT_PLUGIN_STATE`.
 
 ## Publishing

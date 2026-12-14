@@ -36,6 +36,7 @@ is cloned instead; that is only good for plugins made of scripts, and orbit tell
 | `orbit plugin doctor [name]` | check manifests, commands, keys and service types |
 | `orbit plugin logs <name> [-n lines] [-f]` | what the process of a plugin printed |
 | `orbit plugin link <folder>` | use a folder as a plugin without copying it, to [develop](authoring.md) one |
+| `orbit plugin new <name>` | scaffold a new plugin project in Go (`orbit-<name>/`) |
 | `orbit plugin dir [name]` | where they are installed |
 
 Plugins are installed for you, not for a project, in `~/.local/share/orbit/plugins` (`$XDG_DATA_HOME`, or

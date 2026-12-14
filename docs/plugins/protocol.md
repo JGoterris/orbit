@@ -5,7 +5,7 @@ stdin and stdout, **one JSON object per line**. Anything on stdout that is not a
 log of the plugin; stderr goes to the log too (`orbit plugin logs <name>`). The Go types are in
 [`pluginsdk/protocol`](https://github.com/JGoterris/orbit/tree/main/pluginsdk/protocol).
 
-The plugin starts in the project folder and receives `ORBIT_BIN`, `ORBIT_PLUGIN_DIR`, `ORBIT_PLUGIN_CONFIG`,
+The plugin starts in the project folder and receives `ORBIT_BIN`, `ORBIT_PLUGIN`, `ORBIT_PLUGIN_DIR`, `ORBIT_PLUGIN_CONFIG`,
 `ORBIT_PLUGIN_STATE` and `ORBIT_PROJECT_DIR`. Requests may arrive while others are being answered: answer each by its
 `id`, in any order.
 
@@ -14,7 +14,7 @@ The plugin starts in the project folder and receives `ORBIT_BIN`, `ORBIT_PLUGIN_
 | Method | Params | Result |
 | --- | --- | --- |
 | `initialize` | `{api, orbitVersion, project, projectDir, configDir, stateDir, settings, services: [{name, type, cwd}]}` | `{}` (the first request; an error makes the plugin fail to start) |
-| `shutdown` | | `{}`, then exit within a second or orbit kills it |
+| `shutdown` | | `{}`, then exit within 1.5 s (1500 ms) or orbit kills it |
 | `view.data` | `{view, pane, context}` | `{list}` or `{detail}` or `{text}`: see [widgets](widgets.md) |
 | `action.invoke` | `{action, context, inputs}` | `{toast?: {text, tone}, invalidate?: ["view", "view/pane", "none"]}` |
 | `action.options` | `{action, input, context}` | `[{value, label}]` |

@@ -42,7 +42,7 @@ orbit init [dir]     # generates an orbit.yaml by scanning the project
 orbit validate [dir] # checks the orbit.yaml (errors and unknown keys, e.g. a typo like `helth:`); exit code 1 if invalid
 
 orbit -c <file>      # (any command) use that config file instead of looking for orbit.yaml
-orbit --profile debug[,…] # (any command) activate profiles of orbit.yaml; the TUI, `up` and `ctl` remember them. --no-profiles clears
+orbit --profile debug[,…] # (any command; alias --profiles) activate profiles of orbit.yaml; the TUI, `up` and `ctl reload` remember them. --no-profiles clears
 ```
 
 Without `orbit.yaml`, orbit opens the services from a `docker-compose.yml` directly. In a folder with
@@ -56,7 +56,7 @@ The TUI opens with a short animation of the logo; any key skips it. To turn it o
 `orbit update` updates orbit through the channel it was installed with:
 
 - **Homebrew**: `brew update` and `brew upgrade JGoterris/tap/orbit` (the full name, because other packages are called orbit).
-- **go install**: `go install github.com/JGoterris/orbit/cmd/orbit@latest`.
+- **go install**: `go install github.com/JGoterris/orbit/cmd/orbit@v<version>`.
 - **apt / rpm**: prints `sudo apt update && sudo apt install --only-upgrade orbit` (or the dnf one); orbit never runs sudo.
   If the package that owns the binary is not the one from JGoterris, nothing is touched.
 - **a binary from GitHub Releases**: downloads the archive of your platform, checks it against `checksums.txt` and

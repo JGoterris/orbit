@@ -21,12 +21,12 @@ const Protocol = 6
 //	hello                                  → Hello
 //	snapshot                               → []ServiceState
 //	logs {service?, limit?, sinceSeq?}     → []Line
-//	start|stop|restart|toggle {services}   → {ok}   (groups are expanded)
+//	start|stop|restart|toggle {services, noDependents?, keepAdopted?} → {ok}   (groups are expanded)
 //	startAll | stopAll                     → {ok}
 //	toggleWatch {service}                  → {watch: "paused"|"active"|null}
 //	clearLogs {service?}                   → {ok}
 //	history {service, since?}              → []Bucket   cpu / memory in 10 s buckets, `since` = ms back
-//	reload {profiles?}                     → {ok, diff}  re-reads and applies orbit.yaml (optionally switching profiles)
+//	reload {profiles?}                     → {ok, diff, config}  re-reads and applies orbit.yaml (optionally switching profiles)
 //	subscribe {states?, logs?, services?}  → {ok, snapshot}  every notification after it is newer than the snapshot
 //	shutdown {how: "stop"|"detach"}        → {ok}      the server exits afterwards
 //	plugins                                → PluginsState

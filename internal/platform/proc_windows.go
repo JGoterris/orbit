@@ -3,10 +3,12 @@
 package platform
 
 import (
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -31,22 +33,31 @@ func PidAlive(pid int) bool {
 	return code == stillActive
 }
 
-// KillTree ends a process and everything it spawned. Windows has no signals nor groups: `taskkill /T` walks the
-// tree, and only SIGKILL forces (`/F`).
+// KillTree ends a process and everything it spawned. Windows has no signals nor groups: on SIGKILL it forces
+// termination with `taskkill /T /F`, while graceful signals first try CTRL_BREAK_EVENT and `taskkill /T` without `/F`.
 func KillTree(pid int, sig syscall.Signal) bool {
+	if pid <= 0 {
+		return false
+	}
 	taskkill := func(force bool) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		args := []string{"/T"}
 		if force {
 			args = append(args, "/F")
 		}
 		args = append(args, "/PID", strconv.Itoa(pid))
-		return exec.Command("taskkill", args...).Run() == nil
+		cmd := exec.CommandContext(ctx, "taskkill", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		return cmd.Run() == nil
 	}
-	// a console program without a window cannot be asked to close ("can only be terminated forcefully"): do not wait for it
 	if sig == syscall.SIGKILL {
 		return taskkill(true)
 	}
-	return taskkill(false) || taskkill(true)
+	if windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(pid)) == nil {
+		return true
+	}
+	return taskkill(false)
 }
 
 // TreeAlive cannot see orphans on Windows, so it is "the leader is alive".
@@ -61,10 +72,20 @@ func SetDetached(c *exec.Cmd) {
 	c.SysProcAttr.HideWindow = true
 }
 
-// SetVerbatimArgs makes the command line exactly argv joined by spaces, without Go's quoting (see ShellCommand).
+// SetVerbatimArgs makes the command line argv joined by spaces, without Go's quoting on the arguments (see
+// ShellCommand), while still quoting argv[0] when it contains whitespace.
 func SetVerbatimArgs(c *exec.Cmd, argv []string) {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	c.SysProcAttr.CmdLine = strings.Join(argv, " ")
+	if len(argv) == 0 {
+		c.SysProcAttr.CmdLine = ""
+		return
+	}
+	parts := make([]string, len(argv))
+	copy(parts, argv)
+	if strings.ContainsAny(parts[0], " \t") && !(strings.HasPrefix(parts[0], `"`) && strings.HasSuffix(parts[0], `"`)) {
+		parts[0] = `"` + parts[0] + `"`
+	}
+	c.SysProcAttr.CmdLine = strings.Join(parts, " ")
 }

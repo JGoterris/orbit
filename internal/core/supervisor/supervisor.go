@@ -105,9 +105,9 @@ type Options struct {
 // StopOptions of Stop.
 type StopOptions struct {
 	// NoDependents leaves the services that depend on this one running
-	NoDependents bool
+	NoDependents bool `json:"noDependents,omitempty"`
 	// KeepAdopted only stops following an adopted container instead of stopping it
-	KeepAdopted bool
+	KeepAdopted bool `json:"keepAdopted,omitempty"`
 }
 
 type runtimeInfo struct {

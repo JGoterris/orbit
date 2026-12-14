@@ -209,3 +209,20 @@ func TestStoreTraceCloneNoDataRace(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestMatcherCaseInsensitiveServiceAndClearRemovesFromAll(t *testing.T) {
+	// Invalid regex falls back to case-insensitive substring match on both text and service name.
+	m := Matcher("[API")
+	if !m(Line{Service: "my-[api]-svc", Text: "hello"}) {
+		t.Fatal("Matcher fallback should match service name case-insensitively")
+	}
+
+	store := NewStore(10, 10)
+	store.Append("api", Stdout, "api-1")
+	store.Append("web", Stdout, "web-1")
+	store.Clear("api")
+	all := store.Lines("")
+	if len(all) != 1 || all[0].Service != "web" {
+		t.Fatalf("all lines after Clear(api) = %+v, want only web", all)
+	}
+}

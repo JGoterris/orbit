@@ -22,7 +22,7 @@
 | `f` · `PgUp PgDn` · wheel | follow / scroll logs |
 | `t` · `w` · `c` | timestamps · line wrap · clear logs |
 | `b` | fold / unfold all stack traces |
-| `v` (logs focused) | copy mode: `j k` `ctrl+u/d` `g G` move, `v` start/clear selection, `enter`/`space` on a trace row opens/closes it, `y` copy, `esc` cancel |
+| `v` (logs focused) | copy mode: `j k` `ctrl+u/d` `g G` move, `v` start/clear selection, `enter`/`space`/`o` on a trace row opens/closes it, `y` copy, `esc` cancel |
 | `Y` · `E` | copy all visible logs · export them to `~/.local/state/orbit/<project>/exports/` (the path is copied) |
 | `o` | open `http://localhost:<port>` (or `url`) in the browser |
 | `i` | interactive console of the selected service in a floating terminal (`console:` command, or `$SHELL` (`%ComSpec%` on Windows) / the container's shell). `ctrl+]` hides it and keeps it running; `i` brings it back |

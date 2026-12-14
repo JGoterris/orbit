@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 )
 
 // Entry is a repository that some part of the project lives in.
@@ -116,10 +117,10 @@ func Summarize(verb string, results []RepoResult) OpResult {
 		if len(results) == 1 {
 			return OpResult{OK: true, Message: verb}
 		}
-		return OpResult{OK: true, Message: verb + " " + itoa(len(results)) + " repos"}
+		return OpResult{OK: true, Message: verb + " " + strconv.Itoa(len(results)) + " repos"}
 	}
 	first := bad[0]
-	return OpResult{Message: verb + " " + itoa(len(results)-len(bad)) + "/" + itoa(len(results)) + " · " + first.Entry.Name + ": " + first.Res.Message}
+	return OpResult{Message: verb + " " + strconv.Itoa(len(results)-len(bad)) + "/" + strconv.Itoa(len(results)) + " · " + first.Entry.Name + ": " + first.Res.Message}
 }
 
 // BranchCount is how many repos are on a branch.

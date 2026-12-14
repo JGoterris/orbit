@@ -84,19 +84,24 @@ func NewHistory() *History {
 func (h *History) Push(name string, cpu, mem float64, at int64) {
 	t := at / BucketMs * BucketMs
 	ring := h.rings[name]
-	if n := len(ring); n > 0 && ring[n-1].T == t {
-		last := &ring[n-1]
-		c := float64(h.counts[name] + 1)
-		if h.counts[name] == 0 {
-			c = 2
+	if n := len(ring); n > 0 {
+		if t < ring[n-1].T {
+			return // ignore samples from a backwards wall-clock jump
 		}
-		h.counts[name] = int(c)
-		last.Cpu += (cpu - last.Cpu) / c
-		last.Mem += (mem - last.Mem) / c
-		last.CpuMax = math.Max(last.CpuMax, cpu)
-		last.MemMin = math.Min(last.MemMin, mem)
-		last.MemMax = math.Max(last.MemMax, mem)
-		return
+		if ring[n-1].T == t {
+			last := &ring[n-1]
+			c := float64(h.counts[name] + 1)
+			if h.counts[name] == 0 {
+				c = 2
+			}
+			h.counts[name] = int(c)
+			last.Cpu += (cpu - last.Cpu) / c
+			last.Mem += (mem - last.Mem) / c
+			last.CpuMax = math.Max(last.CpuMax, cpu)
+			last.MemMin = math.Min(last.MemMin, mem)
+			last.MemMax = math.Max(last.MemMax, mem)
+			return
+		}
 	}
 	h.counts[name] = 1
 	ring = append(ring, Bucket{T: t, Cpu: cpu, CpuMax: cpu, Mem: mem, MemMin: mem, MemMax: mem})

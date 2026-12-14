@@ -2,6 +2,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/JGoterris/orbit/internal/core/metrics"
 	"github.com/JGoterris/orbit/internal/core/resources"
+	"github.com/JGoterris/orbit/internal/platform"
 	"github.com/JGoterris/orbit/internal/userconfig"
 )
 
@@ -147,12 +149,16 @@ func SendDesktop(n Notice) {
 		return
 	}
 	argv := b.Argv(n)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	if cmd.Start() != nil {
+	if len(argv) == 0 {
 		return
 	}
-	timer := time.AfterFunc(10*time.Second, func() { cmd.Process.Kill() })
-	go func() { cmd.Wait(); timer.Stop() }()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		platform.SetDetached(cmd)
+		_ = cmd.Run()
+	}()
 }
 
 // What the notifier needs to know about a service.

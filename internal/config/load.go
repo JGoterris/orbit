@@ -103,8 +103,24 @@ func parseHealthCheck(raw any, path string, port int) *HealthCheck {
 	h.Http, _ = asString(rec.Get("http"), path+".http")
 	h.Tcp, _ = asString(rec.Get("tcp"), path+".tcp")
 	h.Cmd, _ = asString(rec.Get("cmd"), path+".cmd")
-	if h.Http == "" && h.Tcp == "" && h.Cmd == "" && !h.Container {
+	methods := 0
+	if h.Http != "" {
+		methods++
+	}
+	if h.Tcp != "" {
+		methods++
+	}
+	if h.Cmd != "" {
+		methods++
+	}
+	if h.Container {
+		methods++
+	}
+	if methods == 0 {
 		fail("health needs one of http, tcp, cmd or container", path)
+	}
+	if methods > 1 {
+		fail("health can only specify one of http, tcp, cmd or container", path)
 	}
 	return h
 }

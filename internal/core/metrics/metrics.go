@@ -114,12 +114,12 @@ func SampleContainers(ids []string) map[string]Sample {
 			continue
 		}
 		var row struct{ ID, CPUPerc, MemUsage string }
-		if json.Unmarshal([]byte(line), &row) != nil {
+		if json.Unmarshal([]byte(line), &row) != nil || row.ID == "" {
 			continue
 		}
 		id := ""
 		for _, i := range ids {
-			if strings.HasPrefix(i, row.ID) || strings.HasPrefix(row.ID, i) {
+			if i != "" && (strings.HasPrefix(i, row.ID) || strings.HasPrefix(row.ID, i)) {
 				id = i
 				break
 			}

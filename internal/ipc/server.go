@@ -338,18 +338,20 @@ func (s *Server) serve(conn net.Conn) {
 }
 
 type params struct {
-	Services *[]string       `json:"services"`
-	Service  *string         `json:"service"`
-	SinceSeq int             `json:"sinceSeq"`
-	Limit    *int            `json:"limit"`
-	Since    int64           `json:"since"`
-	Config   json.RawMessage `json:"config"`
-	Profiles *[]string       `json:"profiles"`
-	How      string          `json:"how"`
-	States   *bool           `json:"states"`
-	Logs     bool            `json:"logs"`
-	Plugin   string          `json:"plugin"`
-	Data     json.RawMessage `json:"data"`
+	Services     *[]string       `json:"services"`
+	Service      *string         `json:"service"`
+	SinceSeq     int             `json:"sinceSeq"`
+	Limit        *int            `json:"limit"`
+	Since        int64           `json:"since"`
+	Config       json.RawMessage `json:"config"`
+	Profiles     *[]string       `json:"profiles"`
+	How          string          `json:"how"`
+	NoDependents bool            `json:"noDependents"`
+	KeepAdopted  bool            `json:"keepAdopted"`
+	States       *bool           `json:"states"`
+	Logs         bool            `json:"logs"`
+	Plugin       string          `json:"plugin"`
+	Data         json.RawMessage `json:"data"`
 }
 
 // targets are the service names of the params; groups expand to their members.
@@ -500,7 +502,8 @@ func (s *Server) handle(c *serverConn, method string, raw json.RawMessage) (any,
 		case MethodRestart:
 			return map[string]any{"ok": parallel(names, sup.Restart), "services": orEmptyNames(names)}, nil
 		case MethodStop:
-			parallel(names, func(n string) bool { sup.Stop(n, supervisor.StopOptions{}); return true })
+			stopOpts := supervisor.StopOptions{NoDependents: p.NoDependents, KeepAdopted: p.KeepAdopted}
+			parallel(names, func(n string) bool { sup.Stop(n, stopOpts); return true })
 		default:
 			parallel(names, func(n string) bool { sup.Toggle(n); return true })
 		}
@@ -562,7 +565,7 @@ func (s *Server) handle(c *serverConn, method string, raw json.RawMessage) (any,
 		if err != nil {
 			return nil, paramsErr("%v", err) // a config that does not load: nothing was touched
 		}
-		return map[string]any{"ok": true, "diff": diff}, nil
+		return map[string]any{"ok": true, "diff": diff, "config": sup.Config()}, nil
 	case MethodSubscribe:
 		sub := subscription{states: p.States == nil || *p.States, logs: p.Logs}
 		if p.Services != nil {

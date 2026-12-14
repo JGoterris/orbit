@@ -73,17 +73,23 @@ func TopoOrder(d DepMap, names []string) []string {
 // Levels: level 0 = no dependencies; otherwise 1 + max(level of deps).
 func Levels(d DepMap) map[string]int {
 	memo := map[string]int{}
+	visiting := map[string]bool{}
 	var level func(n string) int
 	level = func(n string) int {
 		if v, ok := memo[n]; ok {
 			return v
 		}
+		if visiting[n] {
+			return 0
+		}
+		visiting[n] = true
 		best := -1
 		for _, dep := range d.of(n) {
 			if l := level(dep); l > best {
 				best = l
 			}
 		}
+		delete(visiting, n)
 		memo[n] = best + 1
 		return best + 1
 	}

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/JGoterris/orbit/pluginsdk/protocol"
 )
@@ -26,7 +27,11 @@ var escapes = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\
 // cursor or recolour the terminal), no line breaks, and not absurdly long. Tabs become spaces.
 func Clean(s string) string {
 	if len(s) > maxTextLength {
-		s = s[:maxTextLength]
+		cut := maxTextLength
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
 	}
 	s = escapes.ReplaceAllString(s, "")
 	var b strings.Builder

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const goodManifest = `
@@ -68,6 +69,11 @@ func TestParseManifestRejects(t *testing.T) {
 		"core type":        {replace("name: k8s", "name: docker"), "docker"},
 		"no run":           {replace("run: { command: [./orbit-forge, serve] }", ""), "run.command"},
 		"empty run":        {replace("[./orbit-forge, serve]", "[]"), "empty"},
+		"reserved name":    {replace("name: forge", "name: up"), "command of orbit"},
+		"word key":         {replace("key: M", "key: foobar"), "key"},
+		"f99 key":          {replace("key: M", "key: f99"), "key"},
+		"narrow column":    {replace("width: 8", "width: 2"), "at least 3"},
+		"empty confirm":    {replace(`title: "Merge {item}?"`, `title: "   "`), "confirm.title"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -104,5 +110,17 @@ func TestArgvResolvesRelativePaths(t *testing.T) {
 	}
 	if Argv(nil, dir) != nil {
 		t.Fatal("nil command must give no argv")
+	}
+}
+
+func TestCleanPreservesValidUTF8WhenTruncating(t *testing.T) {
+	// 3-byte runes crossing maxTextLength (4096) boundary
+	s := strings.Repeat("日", 2000)
+	got := Clean(s)
+	if !utf8.ValidString(got) {
+		t.Fatal("Clean produced invalid UTF-8")
+	}
+	if len(got) > maxTextLength {
+		t.Fatalf("len = %d > %d", len(got), maxTextLength)
 	}
 }

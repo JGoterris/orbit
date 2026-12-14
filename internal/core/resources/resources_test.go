@@ -133,3 +133,14 @@ func TestAStepUpAndThenNoiseIsNotALeak(t *testing.T) {
 		t.Fatal("a step is not a leak")
 	}
 }
+
+func TestHistoryIgnoresBackwardsClockJump(t *testing.T) {
+	h := NewHistory()
+	h.Push("api", 10, 100, 100_000)
+	h.Push("api", 20, 200, 110_000)
+	h.Push("api", 99, 999, 90_000) // backwards jump
+	b := h.Buckets("api", 0, 120_000)
+	if len(b) != 2 || b[1].T != 110_000 {
+		t.Fatalf("buckets = %+v, backwards sample should be ignored", b)
+	}
+}

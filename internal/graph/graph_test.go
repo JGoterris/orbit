@@ -56,4 +56,8 @@ func TestCycles(t *testing.T) {
 	if got := FindCycle(cyclic); !reflect.DeepEqual(got, []string{"a", "b", "c", "a"}) {
 		t.Fatalf("cycle = %v", got)
 	}
+	// Levels must terminate safely even if given a cyclic graph.
+	if lv := Levels(cyclic); len(lv) != 3 {
+		t.Fatalf("Levels(cyclic) = %v", lv)
+	}
 }

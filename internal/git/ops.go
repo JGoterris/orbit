@@ -1,6 +1,7 @@
 package git
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -178,24 +179,12 @@ func Log(root string, limit int) []CommitInfo {
 	if limit <= 0 {
 		limit = 200
 	}
-	r := run(root, []string{"log", "--graph", "--decorate=short", "-n" + itoa(limit),
+	r := run(root, []string{"log", "--graph", "--decorate=short", "-n" + strconv.Itoa(limit),
 		"--format=" + sep + "%h" + sep + "%an" + sep + "%ar" + sep + "%D" + sep + "%s"}, proc.Options{})
 	if r.Code != 0 {
 		return nil
 	}
 	return ParseLog(r.Stdout)
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
-	}
-	return string(b)
 }
 
 // ---------------------------------------------------------------- branches

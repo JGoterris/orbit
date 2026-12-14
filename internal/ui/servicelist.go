@@ -145,8 +145,10 @@ func (m *Model) renderServiceList(w, h int, focused, compact bool) []string {
 		switch st.Watch {
 		case "pending":
 			l.add(p.Yellow, " ↻")
-		case "active", "paused":
+		case "active":
 			l.add(p.Accent, " ↻")
+		case "paused":
+			l.add(p.Dim, " ↻")
 		default:
 			l.add(p.Dim, "  ")
 		}

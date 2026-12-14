@@ -412,11 +412,14 @@ func RunLogs(cfg *config.OrbitConfig, names []string, opts LogsOptions) int {
 	activeCfg := cfg
 	if opts.Follow || opts.Since == "" {
 		if client := connectIPC(cfg); client != nil {
-			liveClient = client
-			var hello ipc.Hello
-			if client.CallWithin(2*time.Second, ipc.MethodHello, nil, &hello) == nil && hello.Config != nil {
-				activeCfg = hello.Config
+			hello, err := client.Hello(2 * time.Second)
+			if err != nil {
+				client.Close()
+				errorln(err.Error())
+				return 1
 			}
+			liveClient = client
+			activeCfg = hello.Config
 		}
 	}
 	if n, bad := unknownTargets(activeCfg, names); bad {

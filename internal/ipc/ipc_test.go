@@ -894,3 +894,64 @@ func TestRemotePropagatesConfigDiff(t *testing.T) {
 		t.Fatal("timed out waiting for remote OnConfig diff")
 	}
 }
+
+func TestRemoteReloadSyncsConfigAndPropagatesStopOptionsAndToggleWatch(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "orbit.yaml"), []byte(
+		"services:\n"+
+			"  db: { cmd: sleep 30, autostart: false, watch: ['src/**'] }\n"+
+			"  api: { cmd: sleep 30, autostart: false, depends_on: [db] }\n"+
+			"profiles:\n"+
+			"  extra:\n"+
+			"    services:\n"+
+			"      worker: { cmd: sleep 30, autostart: false }\n",
+	), 0o600)
+	cfg, err := config.LoadConfig(config.LoadOptions{Dir: dir, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := supervisor.New(cfg, supervisor.Options{StateDir: t.TempDir()})
+	srv := NewServer(sup, ServerOptions{})
+	if ok, err := srv.Start(); err != nil || !ok {
+		t.Fatalf("server start: %v %v", ok, err)
+	}
+	defer srv.Close()
+	defer sup.Dispose()
+
+	r, err := ConnectRemote(srv.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Detach()
+	if err := r.Init(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Synchronous ReloadProfiles updates r.Config() immediately upon return
+	if _, err := r.ReloadProfiles([]string{"extra"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Service("worker") == nil {
+		t.Fatal("Remote.Config() was not updated synchronously after ReloadProfiles")
+	}
+
+	// Synchronous ToggleWatch returns server-authoritative state
+	if got := r.ToggleWatch("db"); got != "paused" {
+		t.Fatalf("first ToggleWatch = %q, want paused", got)
+	}
+	if got := r.ToggleWatch("db"); got != "active" {
+		t.Fatalf("second ToggleWatch = %q, want active", got)
+	}
+
+	// StopOptions{NoDependents: true} stops db without stopping api
+	if !r.Start("api") {
+		t.Fatal("failed to start api")
+	}
+	r.Stop("db", supervisor.StopOptions{NoDependents: true})
+	if sup.IsUp("db") {
+		t.Fatal("db should be stopped")
+	}
+	if !sup.IsUp("api") {
+		t.Fatal("api should remain running when StopOptions{NoDependents: true} is used")
+	}
+}

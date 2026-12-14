@@ -697,7 +697,7 @@ func (m *Model) toneColor(t protocol.Tone) string {
 		return p.Accent
 	}
 	if name, ok := strings.CutPrefix(string(t), "service:"); ok {
-		return theme.ServiceColor(name, m.sup.Names())
+		return theme.ServiceColor(name, m.sup.Order())
 	}
 	return p.Text
 }

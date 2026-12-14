@@ -84,3 +84,41 @@ func TestSchemaKnowsEveryKeyOfAFullManifest(t *testing.T) {
 	}
 	walk(doc, schema, "")
 }
+
+func TestPluginSchemaParityWithManifestValidation(t *testing.T) {
+	var schema map[string]any
+	if err := json.Unmarshal(orbit.PluginSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	props := schema["properties"].(map[string]any)
+	nameSchema := props["name"].(map[string]any)
+	notEnumRaw := nameSchema["not"].(map[string]any)["enum"].([]any)
+	var schemaReserved []string
+	for _, v := range notEnumRaw {
+		schemaReserved = append(schemaReserved, v.(string))
+	}
+	if !reflect.DeepEqual(schemaReserved, ReservedNames) {
+		t.Fatalf("schema reserved names = %v, Go ReservedNames = %v", schemaReserved, ReservedNames)
+	}
+
+	defs := schema["definitions"].(map[string]any)
+	actionKeyPat := defs["action"].(map[string]any)["properties"].(map[string]any)["key"].(map[string]any)["pattern"].(string)
+	if actionKeyPat != keyPattern.String() {
+		t.Fatalf("schema key pattern = %q, Go keyPattern = %q", actionKeyPat, keyPattern.String())
+	}
+	for _, check := range []struct {
+		def, prop string
+	}{
+		{"input", "name"},
+		{"section", "id"},
+		{"column", "id"},
+		{"view", "id"},
+		{"pane", "id"},
+		{"action", "id"},
+	} {
+		pat := defs[check.def].(map[string]any)["properties"].(map[string]any)[check.prop].(map[string]any)["pattern"].(string)
+		if pat != idPattern.String() {
+			t.Errorf("%s.%s pattern = %q, want %q", check.def, check.prop, pat, idPattern.String())
+		}
+	}
+}

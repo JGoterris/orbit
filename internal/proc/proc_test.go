@@ -74,3 +74,20 @@ func TestValidateOpenURL(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeEnvCaseInsensitiveDeduplication(t *testing.T) {
+	got := mergeEnv([]string{"Path=C:\\old", "FOO=1"}, map[string]string{"PATH": "C:\\new"}, true)
+	pathCount := 0
+	for _, kv := range got {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "path") {
+			pathCount++
+			if v != `C:\new` {
+				t.Fatalf("winning PATH = %q, want C:\\new", v)
+			}
+		}
+	}
+	if pathCount != 1 {
+		t.Fatalf("expected 1 deduplicated PATH entry, got %d in %v", pathCount, got)
+	}
+}

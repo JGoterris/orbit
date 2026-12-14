@@ -9,16 +9,21 @@
     "name": { "type": "string", "description": "Project name (default: the name of the directory)." },
     "compose": {
       "description": "docker-compose file(s) to import as services. By default the compose file next to orbit.yaml is imported; `false` imports none.",
-      "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }, { "const": false }]
+      "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }, { "const": false }, { "type": "null" }]
     },
     "compose_project": { "type": "string", "description": "Compose project name used for the imported services. In a linked git worktree orbit adds the worktree's name to it." },
     "worktrees": {
-      "type": "object",
       "description": "How a copy of the project in a linked git worktree is set up.",
-      "additionalProperties": false,
-      "properties": {
-        "copy": { "$ref": "#/definitions/stringList", "description": "Untracked files (paths or globs, relative to orbit.yaml) to copy from the main worktree when the worktree lacks them, e.g. [.env, orbit.local.yaml, \"**/.env\"]. Existing files are never overwritten." }
-      }
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "copy": { "$ref": "#/definitions/stringList", "description": "Untracked files (paths or globs, relative to orbit.yaml) to copy from the main worktree when the worktree lacks them, e.g. [.env, orbit.local.yaml, \"**/.env\"]. Existing files are never overwritten." }
+          }
+        }
+      ]
     },
     "env": { "$ref": "#/definitions/env", "description": "Variables for all services. ${VAR}, ${VAR:-def}, ${VAR:?error} and ${VAR:+alt} are interpolated, as in compose (also from .env)." },
     "env_file": { "$ref": "#/definitions/envFile", "description": ".env files for all services." },
@@ -26,8 +31,19 @@
     "plugins": {
       "type": "object",
       "description": "Plugins this project uses. `name: true` asks for it (orbit warns when it is not installed), `name: false` turns it off here and `name: { … }` asks for it with settings. `from: owner/repo[@tag]` inside the settings says where to install it from (it is not passed to the plugin).",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
       "additionalProperties": {
-        "oneOf": [{ "type": "boolean" }, { "type": "null" }, { "type": "object" }]
+        "oneOf": [
+          { "type": "boolean" },
+          { "type": "null" },
+          {
+            "type": "object",
+            "properties": {
+              "from": { "type": "string", "description": "Repository or local path (`owner/repo[@tag]`) to install the plugin from (not passed to the plugin)." }
+            },
+            "additionalProperties": true
+          }
+        ]
       }
     },
     "services": { "$ref": "#/definitions/services" },
@@ -91,7 +107,7 @@
     },
     "envFile": {
       "description": ".env file(s): a path, or { path, required: false } if optional; a list of either.",
-      "oneOf": [{ "$ref": "#/definitions/envFileEntry" }, { "type": "array", "items": { "$ref": "#/definitions/envFileEntry" } }]
+      "oneOf": [{ "$ref": "#/definitions/envFileEntry" }, { "type": "array", "items": { "$ref": "#/definitions/envFileEntry" } }, { "type": "null" }]
     },
     "envFileEntry": {
       "oneOf": [
@@ -112,12 +128,19 @@
       "oneOf": [
         { "type": "string" },
         { "const": false },
+        { "type": "null" },
         {
           "type": "object",
           "additionalProperties": false,
+          "oneOf": [
+            { "required": ["http"] },
+            { "required": ["tcp"] },
+            { "required": ["cmd"] },
+            { "required": ["container"] }
+          ],
           "properties": {
             "http": { "type": "string", "description": "URL that must answer with a status < 500." },
-            "tcp": { "type": "string", "description": "host:port (or just port) that must accept connections." },
+            "tcp": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 1, "maximum": 65535 }], "description": "host:port (or just port) that must accept connections." },
             "cmd": { "type": "string", "description": "Command that must exit 0." },
             "container": { "type": "boolean", "description": "Use the container's own Docker HEALTHCHECK." },
             "interval": { "$ref": "#/definitions/duration", "description": "Time between checks (default 2s)." },
@@ -127,20 +150,28 @@
       ]
     },
     "readyWhen": {
-      "type": "object",
-      "description": "Extra readiness condition read from the service's output. With `health`, both must pass.",
-      "additionalProperties": false,
-      "required": ["log"],
-      "properties": {
-        "log": {
-          "type": "string",
-          "description": "Substring, or \"/regex/flags\", that a stdout/stderr line must match, e.g. \"Listening on\"."
+      "description": "Extra readiness condition read from the service's output. With `health`, both must pass. `false` or `null` disables it.",
+      "oneOf": [
+        { "const": false },
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["log"],
+          "properties": {
+            "log": {
+              "type": "string",
+              "description": "Substring, or \"/regex/flags\", that a stdout/stderr line must match, e.g. \"Listening on\"."
+            }
+          }
         }
-      }
+      ]
     },
     "watch": {
-      "description": "Restart the service when matching files change: a list of globs, or { paths, ignore, debounce, cooldown }.",
+      "description": "Restart the service when matching files change: a list of globs, or { paths, ignore, debounce, cooldown }. `false` or `null` disables it.",
       "oneOf": [
+        { "const": false },
+        { "type": "null" },
         { "type": "array", "items": { "type": "string" } },
         { "type": "string" },
         {
@@ -158,7 +189,7 @@
     },
     "hook": {
       "description": "A command, { cmd, timeout }, or a list of them (run in order, stopping at the first failure).",
-      "oneOf": [{ "$ref": "#/definitions/hookEntry" }, { "type": "array", "items": { "$ref": "#/definitions/hookEntry" } }, { "const": false }]
+      "oneOf": [{ "$ref": "#/definitions/hookEntry" }, { "type": "array", "items": { "$ref": "#/definitions/hookEntry" } }, { "const": false }, { "type": "null" }]
     },
     "hookEntry": {
       "oneOf": [
@@ -245,8 +276,11 @@
             "mem_limit": { "$ref": "#/definitions/number", "description": "Memory alert threshold: 512m, 1.5G, or bytes. orbit alerts; it does not enforce it." },
             "leak_detection": { "type": "boolean", "description": "Warn about sustained memory growth (default true)." },
             "image": { "type": "string", "description": "Docker image (makes it a docker service)." },
-            "ports": { "type": "array", "items": { "type": ["string", "number"] }, "description": "Docker port mappings, e.g. \"6379:6379\"." },
-            "volumes": { "type": "array", "items": { "type": "string" }, "description": "Docker volumes; relative host paths resolve against the project root." },
+            "ports": {
+              "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "array", "items": { "type": ["string", "number"] } }],
+              "description": "Docker port mappings, e.g. \"6379:6379\"."
+            },
+            "volumes": { "$ref": "#/definitions/stringList", "description": "Docker volumes; relative host paths resolve against the project root." },
             "docker_args": { "$ref": "#/definitions/stringList", "description": "Extra arguments for `docker run`." },
             "service": { "type": "string", "description": "Name of the service in the compose file (makes it a compose service)." }
           }

@@ -42,6 +42,9 @@ func parseProfiles(doc *Map) *profiles {
 		body := asRecord(rec.Get(name), path)
 		overlay := NewMap()
 		for _, key := range body.Keys() {
+			if strings.HasPrefix(key, "x-") {
+				continue
+			}
 			if !slices.Contains(profileKeys, key) {
 				fail(fmt.Sprintf("`%s` cannot be set by a profile (allowed: %s)", key, strings.Join(profileKeys[1:], ", ")), path+"."+key)
 			}

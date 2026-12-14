@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,5 +166,11 @@ func TestPluginCommandIsOffWhereTheProjectTurnsItOff(t *testing.T) {
 	t.Cleanup(func() { os.Chdir(cwd) })
 	if code, handled := RunPluginCommand([]string{"demo", "hello"}); !handled || code == 0 {
 		t.Fatalf("the project turned the plugin off: handled %v code %d", handled, code)
+	}
+}
+
+func TestSubcommandsMatchPluginReservedNames(t *testing.T) {
+	if !slices.Equal(Subcommands, plugins.ReservedNames) {
+		t.Fatalf("cli.Subcommands = %v, plugins.ReservedNames = %v", Subcommands, plugins.ReservedNames)
 	}
 }

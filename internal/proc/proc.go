@@ -191,19 +191,34 @@ func Which(name string) string {
 }
 
 // EnvList turns a map into KEY=value entries on top of orbit's own environment (extra wins).
+// On Windows, environment variable names are deduplicated case-insensitively (e.g. Path vs PATH).
 func EnvList(extra map[string]string) []string {
-	merged := map[string]string{}
-	for _, kv := range os.Environ() {
+	return mergeEnv(os.Environ(), extra, runtime.GOOS == "windows")
+}
+
+func mergeEnv(base []string, extra map[string]string, caseInsensitive bool) []string {
+	type entry struct {
+		key string
+		val string
+	}
+	norm := func(k string) string {
+		if caseInsensitive {
+			return strings.ToUpper(k)
+		}
+		return k
+	}
+	merged := map[string]entry{}
+	for _, kv := range base {
 		if k, v, ok := strings.Cut(kv, "="); ok {
-			merged[k] = v
+			merged[norm(k)] = entry{key: k, val: v}
 		}
 	}
 	for k, v := range extra {
-		merged[k] = v
+		merged[norm(k)] = entry{key: k, val: v}
 	}
 	out := make([]string, 0, len(merged))
-	for k, v := range merged {
-		out = append(out, k+"="+v)
+	for _, e := range merged {
+		out = append(out, e.key+"="+e.val)
 	}
 	return out
 }

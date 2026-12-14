@@ -38,8 +38,8 @@ func RunningConfig(file string) *config.OrbitConfig {
 		return nil
 	}
 	defer client.Close()
-	var hello ipc.Hello
-	if client.Call(ipc.MethodHello, nil, &hello) != nil {
+	hello, err := client.Hello(2 * time.Second)
+	if err != nil {
 		return nil
 	}
 	return hello.Config
@@ -238,10 +238,13 @@ func RunCtl(cfg *config.OrbitConfig, args []string, sendConfig bool) int {
 	// the names are the ones of the orbit that runs, which may differ from orbit.yaml (broken, or edited and not applied)
 	known := cfg
 	if client != nil {
-		var hello ipc.Hello
-		if client.Call(ipc.MethodHello, nil, &hello) == nil && hello.Config != nil {
-			known = hello.Config
+		hello, err := client.Hello(2 * time.Second)
+		if err != nil {
+			client.Close()
+			errorln(err.Error())
+			return 1
 		}
+		known = hello.Config
 	}
 	if n, bad := unknownTargets(known, names); bad {
 		if client != nil {
@@ -312,11 +315,12 @@ func runCtlService(cfg *config.OrbitConfig, action string, names []string) int {
 		return 1
 	}
 	defer client.Close()
-	known := cfg
-	var hello ipc.Hello
-	if client.Call(ipc.MethodHello, nil, &hello) == nil && hello.Config != nil {
-		known = hello.Config
+	hello, err := client.Hello(2 * time.Second)
+	if err != nil {
+		errorln(err.Error())
+		return 1
 	}
+	known := hello.Config
 	if n, bad := unknownTargets(known, names); bad {
 		errorln(fmt.Sprintf("unknown service or group %q", n))
 		return 1
@@ -370,8 +374,8 @@ func upRunning(cfg *config.OrbitConfig, names []string, detached bool) int {
 		return 1
 	}
 	defer client.Close()
-	var hello ipc.Hello
-	if err := client.Call(ipc.MethodHello, nil, &hello); err != nil {
+	hello, err := client.Hello(2 * time.Second)
+	if err != nil {
 		errorln(err.Error())
 		return 1
 	}
@@ -388,7 +392,11 @@ func upRunning(cfg *config.OrbitConfig, names []string, detached bool) int {
 			answer = strings.ToLower(strings.TrimSpace(in))
 		}
 		if answer == "" || answer == "y" || answer == "yes" {
-			if err := client.Call(ipc.MethodReload, map[string]any{"config": cfg}, nil); err != nil {
+			profiles := cfg.Profiles
+			if profiles == nil {
+				profiles = []string{}
+			}
+			if err := client.Call(ipc.MethodReload, map[string]any{"profiles": profiles}, nil); err != nil {
 				errorln(err.Error())
 				return 1
 			}
@@ -398,7 +406,6 @@ func upRunning(cfg *config.OrbitConfig, names []string, detached bool) int {
 	var res struct {
 		OK bool `json:"ok"`
 	}
-	var err error
 	label := "all services"
 	if len(names) > 0 {
 		label = strings.Join(names, ", ")

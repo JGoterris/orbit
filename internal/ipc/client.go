@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -117,6 +118,22 @@ func (c *Client) Closed() bool {
 
 // Done is closed when the connection ends.
 func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Hello performs the handshake and checks that the peer speaks the same protocol version and returned a config.
+func (c *Client) Hello(timeout time.Duration) (Hello, error) {
+	var hello Hello
+	if err := c.CallWithin(timeout, MethodHello, nil, &hello); err != nil {
+		return Hello{}, err
+	}
+	if hello.Protocol != Protocol {
+		return Hello{}, fmt.Errorf("the running orbit (v%s) speaks protocol %d, this one speaks %d: run `orbit down` and try again",
+			hello.Version, hello.Protocol, Protocol)
+	}
+	if hello.Config == nil {
+		return Hello{}, errors.New("orbit returned an empty config in hello")
+	}
+	return hello, nil
+}
 
 // Call sends a request and decodes its result into out (nil to ignore it).
 func (c *Client) Call(method string, params any, out any) error {

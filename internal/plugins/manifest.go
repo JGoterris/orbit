@@ -22,8 +22,11 @@ var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	idPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	fKey        = regexp.MustCompile(`^f([1-9]|1[0-2])$`)
-	keyPattern  = regexp.MustCompile(`^((ctrl|alt|shift)\+)*([^\s+]|[a-z0-9]+|f([1-9]|1[0-2])|enter|esc|tab|space|up|down|left|right|home|end|pgup|pgdown|delete|backspace)$`)
+	keyPattern  = regexp.MustCompile(`^((ctrl|alt|shift)\+)*(f([1-9]|1[0-2])|enter|esc|tab|space|up|down|left|right|home|end|pgup|pgdown|delete|backspace|[^\s+])$`)
 )
+
+// ReservedNames are orbit's own subcommands; a plugin cannot take one as its name.
+var ReservedNames = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp"}
 
 // coreTypes are the service types of orbit itself; a plugin cannot take them over.
 var coreTypes = []string{"process", "docker", "compose", "external"}
@@ -56,6 +59,9 @@ func ParseManifest(data []byte) (*protocol.Manifest, error) {
 func ValidateManifest(m *protocol.Manifest) error {
 	if !namePattern.MatchString(m.Name) {
 		return fmt.Errorf("name %q must be lowercase letters, digits and dashes, starting with a letter", m.Name)
+	}
+	if slices.Contains(ReservedNames, m.Name) {
+		return fmt.Errorf("name %q is a command of orbit: a plugin cannot be called that", m.Name)
 	}
 	if strings.TrimSpace(m.Version) == "" {
 		return fmt.Errorf("version is required")
@@ -111,8 +117,13 @@ func ValidateManifest(m *protocol.Manifest) error {
 		}
 		seen[s.ID] = true
 	}
-	if c.ServiceColumn != nil && !idPattern.MatchString(c.ServiceColumn.ID) {
-		return fmt.Errorf("serviceColumn: invalid id %q", c.ServiceColumn.ID)
+	if c.ServiceColumn != nil {
+		if !idPattern.MatchString(c.ServiceColumn.ID) {
+			return fmt.Errorf("serviceColumn: invalid id %q", c.ServiceColumn.ID)
+		}
+		if c.ServiceColumn.Width != 0 && c.ServiceColumn.Width < 3 {
+			return fmt.Errorf("serviceColumn: width must be at least 3")
+		}
 	}
 	seen = map[string]bool{}
 	for _, t := range c.ServiceTypes {
@@ -184,6 +195,9 @@ func validateAction(a protocol.Action, views map[string]protocol.View) error {
 		if a.Scope.Pane != "" && !slices.ContainsFunc(v.Panes, func(p protocol.Pane) bool { return p.ID == a.Scope.Pane }) {
 			return fmt.Errorf("scope.pane %q is not a pane of view %q", a.Scope.Pane, a.Scope.View)
 		}
+	}
+	if a.Confirm != nil && strings.TrimSpace(a.Confirm.Title) == "" {
+		return fmt.Errorf("confirm.title is required")
 	}
 	names := map[string]bool{}
 	for _, in := range a.Inputs {
