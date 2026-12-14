@@ -90,8 +90,32 @@ func (l *line) pad(width int) *line {
 
 func (l *line) String() string { return l.sb.String() }
 
+// sanitizeText strips ANSI/OSC/DCS escape sequences and C0/C1 control characters from untrusted text before drawing.
+func sanitizeText(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = ansi.Strip(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\t' {
+			b.WriteString("    ")
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // clamp cuts or pads a styled line to exactly width columns (padding with bg).
 func clamp(s string, width int, bg string) string {
+	if width <= 0 {
+		return ""
+	}
 	w := ansi.StringWidth(s)
 	switch {
 	case w > width:
@@ -103,7 +127,12 @@ func clamp(s string, width int, bg string) string {
 }
 
 // blank is a row of spaces on the background.
-func blank(width int, bg string) string { return paint("", bg, false, strings.Repeat(" ", width)) }
+func blank(width int, bg string) string {
+	if width <= 0 {
+		return ""
+	}
+	return paint("", bg, false, strings.Repeat(" ", width))
+}
 
 // panelOpts describes a bordered box.
 type panelOpts struct {

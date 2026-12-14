@@ -35,6 +35,9 @@ type Plugin struct {
 	Meta     Meta
 }
 
+// ValidName reports whether name is a valid plugin name (safe as a single directory component).
+func ValidName(name string) bool { return namePattern.MatchString(name) }
+
 func Root() string { return filepath.Join(platform.DataBase(), "orbit", "plugins") }
 
 func ConfigDir(name string) string { return filepath.Join(userconfig.Dir(), "plugins", name) }
@@ -67,6 +70,9 @@ func Installed() ([]*Plugin, map[string]error) {
 }
 
 func Load(name string) (*Plugin, error) {
+	if !ValidName(name) {
+		return nil, fmt.Errorf("invalid plugin name %q", name)
+	}
 	dir := filepath.Join(Root(), name)
 	meta, _ := readMeta(dir)
 	real := dir
@@ -101,6 +107,9 @@ func writeMeta(dir string, m Meta) error {
 
 // Remove deletes an installed plugin (for a linked one, only the link: the source folder stays).
 func Remove(name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("invalid plugin name %q", name)
+	}
 	dir := filepath.Join(Root(), name)
 	if _, err := os.Lstat(dir); err != nil {
 		return fmt.Errorf("plugin %q is not installed", name)

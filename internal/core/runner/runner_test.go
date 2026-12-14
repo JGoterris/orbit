@@ -4,8 +4,10 @@ package runner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -179,5 +181,35 @@ func TestProcessLogsSurviveARestartAndRotate(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(strings.TrimSuffix(files.Out, ".log") + ".1.log"); !strings.HasPrefix(string(data), "first run") {
 		t.Fatalf("rotated file = %q", data)
+	}
+}
+
+func TestProcessRunnerCustomShellUsesChosenShell(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	files := state.Files(dir, "bashsvc")
+	svc := &config.ServiceConfig{
+		Name:  "bashsvc",
+		Type:  config.TypeProcess,
+		Cmd:   `[[ -n "$BASH_VERSION" ]] && echo "bash-ok"`,
+		Shell: "bash",
+		Cwd:   dir,
+	}
+	ev := &events{}
+	r := newProcess(svc, ev.cb(), files)
+	if err := r.Start(); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "bash exit", ev.exited)
+	r.stopTails()
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if ev.exit.code == nil || *ev.exit.code != 0 {
+		t.Fatalf("bash command exited with %v (output: %v)", ev.exit.code, ev.lines)
+	}
+	if !slices.Contains(ev.lines, "bash-ok") {
+		t.Fatalf("expected bash-ok in output, got %v", ev.lines)
 	}
 }

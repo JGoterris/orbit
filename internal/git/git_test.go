@@ -305,3 +305,32 @@ func TestSameNamedReposGetTheirParent(t *testing.T) {
 		t.Fatalf("names = %q, %q", e[0].Name, e[1].Name)
 	}
 }
+
+func TestGitRejectsDashArgsAndStripsCR(t *testing.T) {
+	dir := t.TempDir()
+	if res := Checkout(dir, "--orphan"); res.OK {
+		t.Fatalf("Checkout accepted flag-like arg: %+v", res)
+	}
+	if res := CreateBranch(dir, "-f"); res.OK {
+		t.Fatalf("CreateBranch accepted flag-like arg: %+v", res)
+	}
+	if res := Push(dir, "--delete", false); res.OK {
+		t.Fatalf("Push accepted flag-like arg: %+v", res)
+	}
+	if out := CommitDiff(dir, "--output=/tmp/evil"); out != "" {
+		t.Fatalf("CommitDiff accepted flag-like arg: %q", out)
+	}
+	if out := RangeDiff(dir, "--ext-diff"); out != "" {
+		t.Fatalf("RangeDiff accepted flag-like arg: %q", out)
+	}
+	diff := "diff --git a/a.txt b/a.txt\r\n--- a/a.txt\r\n+++ b/a.txt\r\n@@ -1 +1 @@\r\n-old\r\n+new\r\n"
+	files := ParseDiff(diff)
+	if len(files) != 1 || len(files[0].Hunks) != 1 || len(files[0].Hunks[0].Lines) != 2 {
+		t.Fatalf("parsed = %+v", files)
+	}
+	for _, l := range files[0].Hunks[0].Lines {
+		if strings.Contains(l, "\r") {
+			t.Fatalf("CRLF was not stripped: %q", l)
+		}
+	}
+}

@@ -332,14 +332,21 @@ func (r *Remote) setConfig(cfg *config.OrbitConfig) {
 }
 
 func (r *Remote) Reload(next *config.OrbitConfig) (config.ConfigDiff, error) {
-	var p any = map[string]any{}
 	if next != nil {
-		p = map[string]any{"config": next}
+		return r.ReloadProfiles(next.Profiles)
 	}
 	var res struct {
 		Diff config.ConfigDiff `json:"diff"`
 	}
-	err := r.client.Call(MethodReload, p, &res)
+	err := r.client.Call(MethodReload, map[string]any{}, &res)
+	return res.Diff, err
+}
+
+func (r *Remote) ReloadProfiles(profiles []string) (config.ConfigDiff, error) {
+	var res struct {
+		Diff config.ConfigDiff `json:"diff"`
+	}
+	err := r.client.Call(MethodReload, map[string]any{"profiles": orEmptyNames(profiles)}, &res)
 	return res.Diff, err
 }
 

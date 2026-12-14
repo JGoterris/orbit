@@ -206,6 +206,10 @@ func TestProjectAndAllFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"down", "--all", "-p", "api"},
 		{"status", "--all"},
+		{"--all"},
+		{"--reveal"},
+		{"-p", "api"},
+		{"-p", "api", "-c", "x.yaml"},
 		{"down", "-p", "api", "-c", "x.yaml"},
 		{"init", "-p", "api"},
 	} {

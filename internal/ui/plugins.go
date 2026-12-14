@@ -309,7 +309,7 @@ func (m *Model) onPluginData(msg pluginDataMsg) tea.Cmd {
 	}
 	pn.loading, pn.loaded = false, true
 	if msg.err != nil {
-		pn.err = msg.err.Error()
+		pn.err = plugins.Clean(msg.err.Error())
 		return nil
 	}
 	pn.err = ""

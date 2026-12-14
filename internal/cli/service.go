@@ -107,7 +107,7 @@ func RunEnv(cfg *config.OrbitConfig, name string, reveal, asJSON bool) int {
 	}
 	hidden := 0
 	value := func(e config.EnvEntry) string {
-		if !reveal && config.IsSecretKey(e.Key) {
+		if !reveal && config.IsSecretEnv(e.Key, e.Value) {
 			hidden++
 			return masked
 		}
@@ -116,7 +116,7 @@ func RunEnv(cfg *config.OrbitConfig, name string, reveal, asJSON bool) int {
 	if asJSON {
 		out := make([]envJSON, 0, len(entries))
 		for _, e := range entries {
-			out = append(out, envJSON{Key: e.Key, Value: value(e), Source: e.Source, Secret: config.IsSecretKey(e.Key)})
+			out = append(out, envJSON{Key: e.Key, Value: value(e), Source: e.Source, Secret: config.IsSecretEnv(e.Key, e.Value)})
 		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))

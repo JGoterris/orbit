@@ -29,7 +29,12 @@ const (
 // remembers what it chose; this default, used by tests and by programs that do not link it, only picks.
 //
 // wanted are the services that need a port; reserved are ports the project already uses, which must not be chosen.
-var AutoPorts = func(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error) {
+var AutoPorts = defaultAutoPorts
+
+// PeekAutoPorts is like AutoPorts, but never creates directories or writes ports.json on disk (used by ReadOnly loads).
+var PeekAutoPorts = defaultAutoPorts
+
+func defaultAutoPorts(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error) {
 	out := map[string]int{}
 	taken := cloneSet(reserved)
 	for _, name := range wanted {
@@ -88,7 +93,7 @@ var serviceRefAttrs = []string{"port", "url"}
 
 // portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in place. imported are the
 // services read from compose files. It returns the services whose port was chosen automatically.
-func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, root, project string, check func(func()) bool) map[string]bool {
+func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, root, project string, readOnly bool, check func(func()) bool) map[string]bool {
 	raw := asRecord(doc.Get("services"), "services")
 	names := slices.Clone(raw.Keys())
 	for _, n := range importedOrder {
@@ -133,7 +138,11 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 	}
 	if len(wanted) > 0 {
 		check(func() {
-			chosen, err := AutoPorts(root, project, wanted, reserved)
+			picker := AutoPorts
+			if readOnly {
+				picker = PeekAutoPorts
+			}
+			chosen, err := picker(root, project, wanted, reserved)
 			if err != nil {
 				fail("port: auto: "+err.Error(), "services."+wanted[0]+".port")
 			}

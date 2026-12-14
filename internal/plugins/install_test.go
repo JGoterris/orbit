@@ -331,3 +331,24 @@ func TestStageSweepsOldStagingAndRefusesDotOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreRejectsTraversalNames(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	must(t, os.MkdirAll(Root(), 0o700))
+	sentinel := filepath.Join(filepath.Dir(Root()), "keep.txt")
+	must(t, os.WriteFile(sentinel, []byte("keep"), 0o600))
+
+	for _, bad := range []string{"", ".", "..", "../orbit", "a/b", "a\\b", "-flag", "UPPER"} {
+		if _, err := Load(bad); err == nil {
+			t.Errorf("Load(%q) should fail", bad)
+		}
+		if err := Remove(bad); err == nil {
+			t.Errorf("Remove(%q) should fail", bad)
+		}
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("sentinel file outside plugin root was deleted: %v", err)
+	}
+}

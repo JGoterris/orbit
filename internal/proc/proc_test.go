@@ -53,3 +53,24 @@ func TestIsPortOpen(t *testing.T) {
 		t.Error("closed port reported open")
 	}
 }
+
+func TestValidateOpenURL(t *testing.T) {
+	for _, good := range []string{"http://localhost:3000", "https://example.com/path?a=1&b=2"} {
+		if _, ok := validateOpenURL(good); !ok {
+			t.Errorf("validateOpenURL(%q) = false, want true", good)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"-a Calculator",
+		"http://localhost:3000\" & calc",
+		"http://localhost:3000\ncalc",
+		"http://",
+	} {
+		if got, ok := validateOpenURL(bad); ok {
+			t.Errorf("validateOpenURL(%q) = %q, want false", bad, got)
+		}
+	}
+}

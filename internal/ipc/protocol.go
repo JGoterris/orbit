@@ -14,7 +14,7 @@ import (
 )
 
 // Protocol is bumped when a request or notification changes incompatibly.
-const Protocol = 5
+const Protocol = 6
 
 // Requests (params → result):
 //
@@ -26,7 +26,7 @@ const Protocol = 5
 //	toggleWatch {service}                  → {watch: "paused"|"active"|null}
 //	clearLogs {service?}                   → {ok}
 //	history {service, since?}              → []Bucket   cpu / memory in 10 s buckets, `since` = ms back
-//	reload {config?}                       → {ok, diff}  applies orbit.yaml (re-read by the server unless `config` is given)
+//	reload {profiles?}                     → {ok, diff}  re-reads and applies orbit.yaml (optionally switching profiles)
 //	subscribe {states?, logs?, services?}  → {ok, snapshot}  every notification after it is newer than the snapshot
 //	shutdown {how: "stop"|"detach"}        → {ok}      the server exits afterwards
 //	plugins                                → PluginsState

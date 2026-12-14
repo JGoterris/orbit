@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,10 +80,26 @@ func ReadEnvFiles(refs []EnvFileRef) (map[string]string, error) {
 	return out, nil
 }
 
-var secretRe = regexp.MustCompile(`(?i)KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIAL|PRIVATE`)
+var secretRe = regexp.MustCompile(`(?i)KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIAL|PRIVATE|AUTH|JWT|BEARER|COOKIE|CERT|DSN`)
 
-// IsSecretKey says whether a variable looks like it holds a secret, which is masked until asked for.
+// IsSecretKey says whether a variable name looks like it holds a secret, which is masked until asked for.
 func IsSecretKey(key string) bool { return secretRe.MatchString(key) }
+
+// IsSecretEnv says whether an environment variable looks secret by key name or because its value embeds credentials
+// (e.g. `postgres://user:pass@host/db` or `redis://:pass@host`).
+func IsSecretEnv(key, value string) bool {
+	if IsSecretKey(key) {
+		return true
+	}
+	if strings.Contains(value, "://") && strings.Contains(value, "@") {
+		if u, err := url.Parse(strings.TrimSpace(value)); err == nil && u.User != nil {
+			if _, hasPass := u.User.Password(); hasPass {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 type EnvEntry struct {
 	Key   string

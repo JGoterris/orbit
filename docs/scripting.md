@@ -6,7 +6,7 @@ and drive it from outside: `~/.local/state/orbit/<project>/orbit.sock` (a shorte
 `orbit status --json`, `orbit ctl` and `orbit logs -f` are clients of it, and so is the TUI. The daemon writes
 its own messages to `daemon.log` next to the socket.
 
-Protocol: JSON-RPC 2.0, one JSON message per line, version 5 (see `internal/ipc/protocol.go`; `hello` reports it and a client
+Protocol: JSON-RPC 2.0, one JSON message per line, version 6 (see `internal/ipc/protocol.go`; `hello` reports it and a client
 should refuse a server that speaks another one).
 
 ```bash

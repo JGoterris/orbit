@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/JGoterris/orbit/internal/platform"
 )
@@ -98,15 +97,31 @@ func Read() Config {
 // WriteJSONAtomic writes data as JSON next to its final path and renames it into place (never leaves a
 // half-written file). It reports whether it worked.
 func WriteJSONAtomic(file string, data any) bool {
-	if os.MkdirAll(filepath.Dir(file), 0o755) != nil {
+	dir := filepath.Dir(file)
+	if os.MkdirAll(dir, 0o700) != nil {
 		return false
 	}
 	b, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return false
 	}
-	tmp := file + "." + strconv.Itoa(os.Getpid()) + ".tmp"
-	if os.WriteFile(tmp, append(b, '\n'), 0o644) != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(file)+".*.tmp")
+	if err != nil {
+		return false
+	}
+	tmp := f.Name()
+	if f.Chmod(0o600) != nil {
+		f.Close()
+		os.Remove(tmp)
+		return false
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return false
+	}
+	if f.Close() != nil {
+		os.Remove(tmp)
 		return false
 	}
 	if os.Rename(tmp, file) != nil {
@@ -147,7 +162,14 @@ func Write(patch Config) bool {
 		if cur.Plugins == nil {
 			cur.Plugins = map[string]PluginSetting{}
 		}
-		cur.Plugins[name] = ps
+		existing := cur.Plugins[name]
+		if ps.Enabled != nil {
+			existing.Enabled = ps.Enabled
+		}
+		if ps.Settings != nil {
+			existing.Settings = ps.Settings
+		}
+		cur.Plugins[name] = existing
 	}
 	for action, key := range patch.Keys {
 		if cur.Keys == nil {

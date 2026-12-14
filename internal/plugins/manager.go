@@ -365,7 +365,7 @@ func (m *Manager) fromPlugin(name string, msg protocol.Message) {
 		m.mu.Unlock()
 		m.emit(Update{Kind: UpdateBadges, Plugin: name})
 	case protocol.NotifyServiceLog, protocol.NotifyExited:
-		m.routeService(msg)
+		m.routeService(name, msg)
 	}
 }
 

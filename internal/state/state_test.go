@@ -47,6 +47,12 @@ func TestFilesNames(t *testing.T) {
 	if !strings.HasPrefix(filepath.Base(f.Out), "my-svc-") || f.Out == Files("/d", "my-svc").Out || f.Out == Files("/d", "my/svc").Out {
 		t.Fatalf("files = %+v", f)
 	}
+	for _, tricky := range []string{".", "..", ""} {
+		got := Files("/d", tricky)
+		if filepath.Dir(got.Out) != filepath.Join("/d", "logs") {
+			t.Fatalf("Files(%q) escaped logs dir: %+v", tricky, got)
+		}
+	}
 }
 
 func TestLock(t *testing.T) {

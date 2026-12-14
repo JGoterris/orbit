@@ -337,17 +337,17 @@ func (m *Model) envLayoutFor(W int) (envLayout, []string) {
 	l.valW = max(8, w-4-l.keyW-l.srcW-2)
 	flat := strings.NewReplacer("\r\n", "\\n", "\n", "\\n", "\r", "\\r")
 	for i, e := range entries {
-		if !m.envReveal && config.IsSecretKey(e.Key) {
-			l.rows = append(l.rows, envRow{key: e.Key, val: "••••••", src: e.Source, secret: true, entry: i})
+		if !m.envReveal && config.IsSecretEnv(e.Key, e.Value) {
+			l.rows = append(l.rows, envRow{key: sanitizeText(e.Key), val: "••••••", src: sanitizeText(e.Source), secret: true, entry: i})
 			continue
 		}
-		val := []rune(flat.Replace(e.Value))
+		val := []rune(sanitizeText(flat.Replace(e.Value)))
 		first := true
 		for {
 			n := min(len(val), l.valW)
 			row := envRow{val: string(val[:n]), entry: i}
 			if first {
-				row.key, row.src = e.Key, e.Source
+				row.key, row.src = sanitizeText(e.Key), sanitizeText(e.Source)
 			}
 			l.rows = append(l.rows, row)
 			val, first = val[n:], false

@@ -20,7 +20,10 @@ import (
 
 // wrapper runs the command and leaves its exit code in a file, so a later orbit session can tell how it ended
 // (POSIX; Windows uses `orbit __wrap`, see RunWrap).
-const wrapper = `sh -c "$1"; c=$?; echo $c > "$2"; exit $c`
+const (
+	wrapper      = `sh -c "$1"; c=$?; echo $c > "$2"; exit $c`
+	shellWrapper = `ef=$1; shift; "$@"; c=$?; echo $c > "$ef"; exit $c`
+)
 
 // WrapCommand is the hidden subcommand the Windows wrapper runs as.
 const WrapCommand = "__wrap"
@@ -67,7 +70,7 @@ func (r *ProcessRunner) argv() ([]string, error) {
 		return argv, nil
 	}
 	if r.svc.Shell != "" {
-		return append(platform.ShellArgv(wrapper, r.svc.Shell, false), "orbit", r.svc.Cmd, r.files.Exit), nil
+		return append([]string{"/bin/sh", "-c", shellWrapper, "orbit", r.files.Exit}, platform.ShellArgv(r.svc.Cmd, r.svc.Shell, false)...), nil
 	}
 	return []string{"/bin/sh", "-c", wrapper, "orbit", r.svc.Cmd, r.files.Exit}, nil
 }

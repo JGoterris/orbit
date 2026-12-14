@@ -67,7 +67,8 @@ func ParseDiff(text string) []DiffFile {
 	if n := len(lines); n > 0 && lines[n-1] == "" {
 		lines = lines[:n-1]
 	}
-	for _, line := range lines {
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			files = append(files, DiffFile{Header: []string{line}})
@@ -129,15 +130,24 @@ func FileDiff(root string, f FileChange, side DiffSide) string {
 
 // CommitDiff is what a commit changed.
 func CommitDiff(root, rev string) string {
-	return run(root, []string{"show", "--format=", "--no-color", "--no-ext-diff", rev}, proc.Options{}).Stdout
+	if !safeGitArg(rev) {
+		return ""
+	}
+	return run(root, []string{"show", "--format=", "--no-color", "--no-ext-diff", rev, "--"}, proc.Options{}).Stdout
 }
 
 // StashDiff is what a stash holds.
 func StashDiff(root, ref string) string {
+	if !safeGitArg(ref) {
+		return ""
+	}
 	return run(root, []string{"stash", "show", "-p", "--no-color", ref}, proc.Options{}).Stdout
 }
 
 // RangeDiff is the diff between two revisions (`a..b`, a branch name…).
 func RangeDiff(root, rng string) string {
-	return run(root, append(append([]string{}, diffBase...), rng), proc.Options{}).Stdout
+	if !safeGitArg(rng) {
+		return ""
+	}
+	return run(root, append(append([]string{}, diffBase...), rng, "--"), proc.Options{}).Stdout
 }

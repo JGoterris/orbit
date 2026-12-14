@@ -35,6 +35,9 @@ func parseProfiles(doc *Map) *profiles {
 	p := &profiles{bodies: map[string]*Map{}}
 	rec := asRecord(doc.Get("profiles"), "profiles")
 	for _, name := range rec.Keys() {
+		if !validItemName(name) {
+			fail(fmt.Sprintf("invalid profile name %s", jsonOf(name)), "profiles")
+		}
 		path := "profiles." + name
 		body := asRecord(rec.Get(name), path)
 		overlay := NewMap()

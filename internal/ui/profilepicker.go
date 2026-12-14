@@ -58,7 +58,7 @@ func (m *Model) keyInProfiles(k tea.KeyMsg) tea.Cmd {
 	case "up", "k", "ctrl+p":
 		m.profIdx = max(0, m.profIdx-1)
 	case "down", "j", "ctrl+n":
-		m.profIdx = min(len(avail)-1, m.profIdx+1)
+		m.profIdx = max(0, min(len(avail)-1, m.profIdx+1))
 	case " ", "space", "x":
 		if m.profIdx >= 0 && m.profIdx < len(avail) {
 			n := avail[m.profIdx].Name

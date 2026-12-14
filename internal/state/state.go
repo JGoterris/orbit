@@ -87,7 +87,7 @@ func ReadProfiles(dir string) (names []string, ok bool) {
 
 // WriteProfiles saves the selection of profiles of the project in dir. Like Write, it is best effort.
 func WriteProfiles(dir string, names []string) {
-	if os.MkdirAll(dir, 0o755) != nil {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
 	if names == nil {
@@ -97,13 +97,7 @@ func WriteProfiles(dir string, names []string) {
 	if err != nil {
 		return
 	}
-	tmp := filepath.Join(dir, "profiles.json."+strconv.Itoa(os.Getpid())+".tmp")
-	if os.WriteFile(tmp, data, 0o644) != nil {
-		return
-	}
-	if os.Rename(tmp, filepath.Join(dir, "profiles.json")) != nil {
-		os.Remove(tmp)
-	}
+	_ = writeAtomic(dir, "profiles.json", data)
 }
 
 // SavedProfiles is the lookup LoadOptions.SavedProfiles wants.
@@ -118,7 +112,10 @@ type ProcFiles struct {
 
 func Files(dir, service string) ProcFiles {
 	safe := unsafeName.ReplaceAllString(service, "-")
-	if safe != service {
+	if safe == "" || safe == "." || safe == ".." {
+		sum := sha1.Sum([]byte(service))
+		safe = "_" + hex.EncodeToString(sum[:])[:8]
+	} else if safe != service {
 		// `a b` and `a-b` must not share their files
 		sum := sha1.Sum([]byte(service))
 		safe += "-" + hex.EncodeToString(sum[:])[:8]
@@ -143,20 +140,41 @@ func Read(dir string) Saved {
 
 // Write saves the state atomically. It is best effort: orbit keeps working without it.
 func Write(dir string, s Saved) {
-	if os.MkdirAll(dir, 0o755) != nil {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := filepath.Join(dir, "state.json."+strconv.Itoa(os.Getpid())+".tmp")
-	if os.WriteFile(tmp, data, 0o644) != nil {
-		return
+	_ = writeAtomic(dir, "state.json", data)
+}
+
+func writeAtomic(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, name+".*.tmp")
+	if err != nil {
+		return err
 	}
-	if os.Rename(tmp, filepath.Join(dir, "state.json")) != nil {
+	tmp := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
 		os.Remove(tmp)
+		return err
 	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // ReadLock is the pid of the live orbit that holds the project, or 0.
@@ -187,10 +205,10 @@ func AcquireLock(dir string) int {
 	if locks[dir] != nil {
 		return 0
 	}
-	if os.MkdirAll(dir, 0o755) != nil {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return 0
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "orbit.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(filepath.Join(dir, "orbit.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return 0
 	}

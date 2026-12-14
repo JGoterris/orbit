@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -126,17 +127,44 @@ func IsPortOpen(port int, host string, timeout time.Duration) bool {
 	return true
 }
 
-// OpenURL opens a URL in the host browser.
-func OpenURL(url string) bool {
-	winOpen := []string{"cmd.exe", "/c", "start", "", strings.ReplaceAll(url, "&", "^&")}
+// validateOpenURL accepts only well-formed http/https URLs without control characters or quotes.
+func validateOpenURL(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f || r == '"' {
+			return "", false
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.String(), true
+	default:
+		return "", false
+	}
+}
+
+// OpenURL opens an http(s) URL in the host browser.
+func OpenURL(rawURL string) bool {
+	safe, ok := validateOpenURL(rawURL)
+	if !ok {
+		return false
+	}
+	winOpen := []string{"rundll32.exe", "url.dll,FileProtocolHandler", safe}
 	var candidates [][]string
 	switch runtime.GOOS {
 	case "darwin":
-		candidates = [][]string{{"open", url}}
+		candidates = [][]string{{"open", "--", safe}}
 	case "windows":
 		candidates = [][]string{winOpen}
 	default:
-		candidates = [][]string{{"xdg-open", url}, {"wslview", url}, winOpen}
+		candidates = [][]string{{"xdg-open", safe}, {"wslview", safe}, winOpen}
 	}
 	for _, argv := range candidates {
 		if _, err := exec.LookPath(argv[0]); err != nil {

@@ -503,8 +503,27 @@ type LoadOptions struct {
 	ProfilesSet bool
 	// SavedProfiles gives the selection last saved for the project with this root and name, if any
 	SavedProfiles func(root, name string) ([]string, bool)
+	// ReadOnly prevents LoadConfig from mutating disk (worktrees.copy and ports.json), used by validate and config watching.
+	ReadOnly bool
 	// errs collects errors instead of stopping at the first one (validate)
 	errs *[]error
+}
+
+// validItemName checks names of services, groups, tasks and profiles: cannot be empty, start with '-', traverse paths,
+// or contain control characters.
+func validItemName(name string) bool {
+	if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
+		return false
+	}
+	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // check runs fn; when collecting, a config error is recorded and check returns false.
@@ -644,8 +663,10 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	base := readYAMLDoc(file)
 	// in a linked worktree, bring over the untracked files it lacks (.env, orbit.local.yaml…) before reading them
 	wt := DetectWorktree(root)
-	if patterns := worktreeCopyPatterns(base); wt != nil && wt.MainRoot != "" && len(patterns) > 0 {
-		wt.Copied = copyFromMain(patterns, wt.MainRoot, root)
+	if !opts.ReadOnly {
+		if patterns := worktreeCopyPatterns(base); wt != nil && wt.MainRoot != "" && len(patterns) > 0 {
+			wt.Copied = copyFromMain(patterns, wt.MainRoot, root)
+		}
 	}
 	vars := map[string]string{}
 	if data, rerr := os.ReadFile(filepath.Join(root, ".env")); rerr == nil {
@@ -661,22 +682,43 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		vars[k] = v
 	}
 
-	// the profiles are taken out before anything is merged or interpolated: an inactive one is never evaluated
-	declared := parseProfiles(base)
+	local := FindLocalConfigFile(root)
+	var localDoc *Map
+	if local != "" {
+		localDoc = readYAMLDoc(local)
+		if localDoc.Has("worktrees") {
+			fail("`worktrees` can only be set in orbit.yaml", filepath.Base(local)+".worktrees")
+		}
+	}
+
+	// the profiles are taken out before anything is merged or interpolated: an inactive one is never evaluated.
+	// orbit.local.yaml may define or override profiles and default_profiles.
+	profileSrc := base
+	if localDoc != nil && (localDoc.Has("profiles") || localDoc.Has("default_profiles")) {
+		profileSrc = mergeDoc(base, localDoc)
+	}
+	declared := parseProfiles(profileSrc)
 	projectName, _ := asString(base.Get("name"), "name")
+	if localDoc != nil && localDoc.Has("name") {
+		if ln, ok := asString(localDoc.Get("name"), "name"); ok && ln != "" {
+			projectName = ln
+		}
+	}
 	if projectName == "" {
 		projectName = defaultProjectName(root)
 	}
-	active := activeProfiles(opts, env, root, projectName, declared, base)
+	active := activeProfiles(opts, env, root, projectName, declared, profileSrc)
 	layers := &overlays{doc: mergeDoc(base, NewMap()), removed: map[string]string{}}
 	layers.doc.Delete("profiles")
 	layers.doc.Delete("default_profiles")
 	for _, name := range active {
 		layers.lay(declared.bodies[name], "profile "+name)
 	}
-	local := FindLocalConfigFile(root)
-	if local != "" {
-		layers.lay(readYAMLDoc(local), filepath.Base(local))
+	if localDoc != nil {
+		localBody := mergeDoc(localDoc, NewMap())
+		localBody.Delete("profiles")
+		localBody.Delete("default_profiles")
+		layers.lay(localBody, filepath.Base(local))
 	}
 	doc := Interpolate(layers.doc, vars).(*Map)
 
@@ -728,7 +770,7 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	if c.Name == "" {
 		c.Name = defaultProjectName(root)
 	}
-	autoPorts := portRefs(doc, imported, importedOrder, root, c.Name, opts.check)
+	autoPorts := portRefs(doc, imported, importedOrder, root, c.Name, opts.ReadOnly, opts.check)
 	globalEnv := asEnv(doc.Get("env"), "env")
 	globalEnvFiles := parseEnvFileRefs(doc.Get("env_file"), "env_file", root)
 	rawServices := asRecord(doc.Get("services"), "services")
@@ -744,8 +786,8 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	}
 	for _, name := range rawServices.Keys() {
 		parsed := opts.check(func() {
-			// the CLI cannot address these
-			if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
+			// the CLI cannot address these, and path-like names would escape logs/
+			if !validItemName(name) {
 				fail(fmt.Sprintf("invalid service name %s", jsonOf(name)), "services")
 			}
 			svc := parseService(name, rawServices.Get(name), root, imported[name], composeFirst)
@@ -798,6 +840,9 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	groups := asRecord(doc.Get("groups"), "groups")
 	for _, g := range groups.Keys() {
 		opts.check(func() {
+			if !validItemName(g) {
+				fail(fmt.Sprintf("invalid group name %s", jsonOf(g)), "groups")
+			}
 			// ambiguous on the CLI
 			if c.Services[g] != nil {
 				fail(fmt.Sprintf("a group cannot have the name of a service (%q)", g), "groups."+g)
@@ -816,6 +861,9 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	rawTasks := asRecord(doc.Get("tasks"), "tasks")
 	for _, name := range rawTasks.Keys() {
 		opts.check(func() {
+			if !validItemName(name) {
+				fail(fmt.Sprintf("invalid task name %s", jsonOf(name)), "tasks")
+			}
 			c.addTask(name, parseTask(name, rawTasks.Get(name), root), globalEnv, globalEnvFiles, globalShell)
 		})
 	}

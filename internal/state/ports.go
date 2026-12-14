@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/JGoterris/orbit/internal/config"
 	"github.com/JGoterris/orbit/internal/platform"
@@ -13,7 +12,35 @@ import (
 
 // Every load of a project (the daemon, the TUI, each CLI command) must agree on the ports `port: auto` chose, and a
 // port in use by the project's own running service is no longer free, so the choice is remembered in the state dir.
-func init() { config.AutoPorts = AutoPorts }
+func init() {
+	config.AutoPorts = AutoPorts
+	config.PeekAutoPorts = PeekAutoPorts
+}
+
+// PeekAutoPorts reads any already-remembered ports without creating files or persisting new picks.
+func PeekAutoPorts(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error) {
+	saved := ReadPorts(DirOf(root, project))
+	taken := map[int]bool{}
+	for p := range reserved {
+		taken[p] = true
+	}
+	for _, p := range saved {
+		taken[p] = true
+	}
+	out := map[string]int{}
+	for _, name := range wanted {
+		if p, ok := saved[name]; ok && p > 0 && !reserved[p] {
+			out[name] = p
+			continue
+		}
+		p, err := pick(root, name, taken)
+		if err != nil {
+			return nil, err
+		}
+		taken[p], out[name] = true, p
+	}
+	return out, nil
+}
 
 // AutoPorts is config.AutoPorts backed by <state dir>/ports.json: a service keeps the port it was given the first
 // time, whether or not it is free now (it may be the service itself that holds it; the supervisor moves it when it
@@ -78,10 +105,10 @@ func pick(root, service string, taken map[int]bool) (int, error) {
 // withPorts runs fn on the saved ports of the project in dir, holding a lock so that two orbits loading the same
 // project for the first time do not pick different ports; when fn reports a change, the ports are saved.
 func withPorts(dir string, fn func(saved map[string]int) (changed bool, err error)) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, "ports.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	lock, err := os.OpenFile(filepath.Join(dir, "ports.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -112,13 +139,5 @@ func writePorts(dir string, ports map[string]int) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, "ports.json."+strconv.Itoa(os.Getpid())+".tmp")
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, "ports.json")); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writeAtomic(dir, "ports.json", data)
 }

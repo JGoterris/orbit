@@ -110,6 +110,8 @@ func (s *Server) Start() (bool, error) {
 		if err := checkSocketDir(dir); err != nil {
 			return false, err
 		}
+		// tighten existing state dirs created with looser perms before binding the socket
+		_ = os.Chmod(dir, 0o700)
 		// two orbits starting at once must not both find the socket dead: the second would remove the first one's
 		unlock, err := lockSocket(s.path)
 		if err != nil {
@@ -217,9 +219,14 @@ func (s *Server) Close() {
 	}
 	if ln != nil {
 		ln.Close()
-	}
-	if socketDir(s.path) != "" {
-		os.Remove(s.path)
+		if socketDir(s.path) != "" {
+			if unlock, err := lockSocket(s.path); err == nil {
+				os.Remove(s.path)
+				unlock()
+			} else {
+				os.Remove(s.path)
+			}
+		}
 	}
 }
 
@@ -305,6 +312,7 @@ type params struct {
 	Limit    *int            `json:"limit"`
 	Since    int64           `json:"since"`
 	Config   json.RawMessage `json:"config"`
+	Profiles *[]string       `json:"profiles"`
 	How      string          `json:"how"`
 	States   *bool           `json:"states"`
 	Logs     bool            `json:"logs"`
@@ -505,14 +513,18 @@ func (s *Server) handle(c *serverConn, method string, raw json.RawMessage) (any,
 		}
 		return b, nil
 	case MethodReload:
-		var given *config.OrbitConfig
 		if len(p.Config) > 0 && string(p.Config) != "null" {
-			given = &config.OrbitConfig{}
-			if err := json.Unmarshal(p.Config, given); err != nil || given.Services == nil {
-				return nil, paramsErr("config must be an orbit config")
-			}
+			return nil, paramsErr("config is not accepted over IPC; pass profiles instead")
 		}
-		diff, err := sup.Reload(given)
+		var (
+			diff config.ConfigDiff
+			err  error
+		)
+		if p.Profiles != nil {
+			diff, err = sup.ReloadProfiles(*p.Profiles)
+		} else {
+			diff, err = sup.Reload(nil)
+		}
 		if err != nil {
 			return nil, paramsErr("%v", err) // a config that does not load: nothing was touched
 		}

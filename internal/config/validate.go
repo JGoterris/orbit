@@ -181,6 +181,7 @@ func ValidateFile(opts LoadOptions) Validation {
 	v := Validation{}
 	var errs []error
 	collecting := opts
+	collecting.ReadOnly = true
 	collecting.errs = &errs
 	cfg, err := LoadConfig(collecting)
 	for _, e := range errs {
@@ -195,6 +196,7 @@ func ValidateFile(opts LoadOptions) Validation {
 		// a profile that is not active is not evaluated by the load above: try each one on its own
 		for _, p := range cfg.AvailableProfiles {
 			alone := opts
+			alone.ReadOnly = true
 			alone.Profiles, alone.ProfilesSet = []string{p.Name}, true
 			if _, perr := LoadConfig(alone); perr != nil {
 				v.Errors = append(v.Errors, fmt.Sprintf("profile %s: %v", p.Name, perr))

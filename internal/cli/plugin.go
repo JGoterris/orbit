@@ -139,28 +139,28 @@ func checkName(name string) error {
 // describe prints what a staged plugin is and does, for the question before installing it.
 func describe(st *plugins.Staged, previous *plugins.Plugin) {
 	m := st.Plugin.Manifest
-	head := bold(m.Name) + " " + m.Version
+	head := bold(plugins.Clean(m.Name)) + " " + plugins.Clean(m.Version)
 	if m.Description != "" {
-		head += "  " + dim(m.Description)
+		head += "  " + dim(plugins.Clean(m.Description))
 	}
 	fmt.Println(head)
 	if src := st.Plugin.Meta.Source; src != "" {
-		fmt.Println("  from  " + src)
+		fmt.Println("  from  " + plugins.Clean(src))
 	}
 	if previous != nil {
-		fmt.Println("  replaces version " + previous.Manifest.Version)
+		fmt.Println("  replaces version " + plugins.Clean(previous.Manifest.Version))
 	}
 	for _, line := range plugins.Summary(m) {
-		fmt.Println("  adds  " + line)
+		fmt.Println("  adds  " + plugins.Clean(line))
 	}
 	if m.Run != nil {
-		fmt.Println("  runs  " + strings.Join(m.Run.Command, " "))
+		fmt.Println("  runs  " + plugins.Clean(strings.Join(plugins.DisplayArgv(m.Run), " ")))
 	}
 	if m.CLI != nil {
-		fmt.Println("  runs  " + strings.Join(m.CLI.Command, " ") + dim("  (when you use `orbit "+m.Name+"`)"))
+		fmt.Println("  runs  " + plugins.Clean(strings.Join(plugins.DisplayArgv(m.CLI), " ")) + dim("  (when you use `orbit "+m.Name+"`)"))
 	}
 	for _, w := range st.Warnings {
-		fmt.Println(yellow("  warning: " + w))
+		fmt.Println(yellow("  warning: " + plugins.Clean(w)))
 	}
 	fmt.Println(dim("  A plugin runs with your permissions: orbit does not sandbox it. Install only what you trust."))
 }
@@ -171,16 +171,15 @@ func pluginInstall(ctx context.Context, spec string, yes bool) int {
 		errorln(err.Error())
 		return 1
 	}
+	defer st.Discard()
 	name := st.Plugin.Manifest.Name
 	if err := checkName(name); err != nil {
-		st.Discard()
 		errorln(err.Error())
 		return 1
 	}
 	previous, _ := plugins.Load(name)
 	describe(st, previous)
 	if !confirmed("Install?", yes) {
-		st.Discard()
 		fmt.Println("not installed")
 		return 1
 	}
@@ -195,13 +194,22 @@ func pluginInstall(ctx context.Context, spec string, yes bool) int {
 }
 
 func pluginLink(dir string) int {
-	p, err := plugins.Link(dir)
+	abs, err := filepath.Abs(dir)
 	if err != nil {
 		errorln(err.Error())
 		return 1
 	}
-	if err := checkName(p.Manifest.Name); err != nil {
-		plugins.Remove(p.Manifest.Name)
+	m, err := plugins.ReadManifest(abs)
+	if err != nil {
+		errorln(err.Error())
+		return 1
+	}
+	if err := checkName(m.Name); err != nil {
+		errorln(err.Error())
+		return 1
+	}
+	p, err := plugins.Link(abs)
+	if err != nil {
 		errorln(err.Error())
 		return 1
 	}
@@ -291,6 +299,18 @@ func pluginUpgrade(ctx context.Context, names []string, yes bool) int {
 			fmt.Println(name + " " + p.Manifest.Version + " is up to date")
 			continue
 		}
+		if st.Plugin.Manifest.Name != name {
+			st.Discard()
+			errorln(fmt.Sprintf("%s: upstream manifest renamed plugin to %q (refusing to overwrite)", name, st.Plugin.Manifest.Name))
+			code = 1
+			continue
+		}
+		if err := checkName(st.Plugin.Manifest.Name); err != nil {
+			st.Discard()
+			errorln(name + ": " + err.Error())
+			code = 1
+			continue
+		}
 		describe(st, p)
 		if !confirmed("Upgrade "+name+"?", yes) {
 			st.Discard()
@@ -300,6 +320,7 @@ func pluginUpgrade(ctx context.Context, names []string, yes bool) int {
 			continue
 		}
 		if _, err := st.Commit(); err != nil {
+			st.Discard()
 			errorln(name + ": " + err.Error())
 			code = 1
 			continue
@@ -310,6 +331,10 @@ func pluginUpgrade(ctx context.Context, names []string, yes bool) int {
 }
 
 func pluginRemove(name string, purge bool) int {
+	if !plugins.ValidName(name) {
+		errorln(fmt.Sprintf("invalid plugin name %q", name))
+		return 1
+	}
 	removeErr := plugins.Remove(name)
 	if removeErr != nil && !purge {
 		errorln(removeErr.Error())
@@ -386,6 +411,10 @@ func pluginDir(args []string) int {
 }
 
 func pluginLogs(name, lines string, follow bool) int {
+	if !plugins.ValidName(name) {
+		errorln(fmt.Sprintf("invalid plugin name %q", name))
+		return 1
+	}
 	file := plugins.LogFile(name)
 	n := 50
 	if lines != "" {

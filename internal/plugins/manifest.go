@@ -208,6 +208,17 @@ var currentVersion string
 
 func Configure(orbitVersion string) { currentVersion = strings.TrimPrefix(orbitVersion, "v") }
 
+// DisplayArgv is the raw command slice that will run on this OS (before resolving ./ paths), for user-facing display.
+func DisplayArgv(c *protocol.Command) []string {
+	if c == nil {
+		return nil
+	}
+	if runtime.GOOS == "windows" && len(c.Windows) > 0 {
+		return c.Windows
+	}
+	return c.Command
+}
+
 // Argv is the command to run in this OS, with ./ paths resolved against the plugin folder dir.
 func Argv(c *protocol.Command, dir string) []string {
 	if c == nil {

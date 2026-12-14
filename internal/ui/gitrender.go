@@ -60,29 +60,46 @@ func ago(s string) string {
 	})
 }
 
-// distribute splits total rows among weights (flex-grow), every share at least min.
+// distribute splits total rows among weights (flex-grow), every share at least min (when total allows).
 func distribute(total int, weights []int, minimum int) []int {
+	n := len(weights)
+	if n == 0 {
+		return nil
+	}
+	if total <= 0 {
+		return make([]int, n)
+	}
+	if minimum < 0 {
+		minimum = 0
+	}
+	if total < n*minimum {
+		minimum = total / n
+	}
 	sum := 0
 	for _, w := range weights {
-		sum += w
+		sum += max(1, w)
 	}
-	out := make([]int, len(weights))
+	out := make([]int, n)
 	left := total
 	for i, w := range weights {
-		out[i] = max(minimum, total*w/sum)
+		out[i] = max(minimum, total*max(1, w)/sum)
 		left -= out[i]
 	}
-	for i := 0; left > 0; i = (i + 1) % len(out) {
+	for i := 0; left > 0; i = (i + 1) % n {
 		out[i]++
 		left--
 	}
-	for i := len(out) - 1; left < 0 && i >= 0; i-- {
-		if out[i] > minimum {
-			out[i]--
-			left++
+	for left < 0 {
+		reduced := false
+		for i := n - 1; i >= 0 && left < 0; i-- {
+			if out[i] > minimum {
+				out[i]--
+				left++
+				reduced = true
+			}
 		}
-		if i == 0 && left < 0 {
-			i = len(out)
+		if !reduced {
+			break
 		}
 	}
 	return out
@@ -109,7 +126,9 @@ func (m *Model) renderGit(W, H int) []string {
 	index := min(g.index, len(g.entries)-1)
 
 	leftW := min(48, max(34, W*32/100))
-	inner := leftW - 4
+	if leftW >= W-4 {
+		leftW = max(1, W/2)
+	}
 	staged, unstaged := 0, 0
 	for _, f := range v.files {
 		if f.HasStaged() {
@@ -208,7 +227,7 @@ func (m *Model) renderGit(W, H int) []string {
 			if st != nil && st.Branch != "" && common != "" && st.Branch != common {
 				bc = p.Yellow
 			}
-			l.add(bc, " "+theme.FitMid(branchName, branchW))
+			l.add(bc, " "+theme.FitMid(sanitizeText(branchName), branchW))
 			sc := p.Muted
 			if st != nil && st.Behind > 0 {
 				sc = p.Yellow
@@ -225,7 +244,7 @@ func (m *Model) renderGit(W, H int) []string {
 			if lastW > 8 {
 				if len(snap.Commits) > 0 {
 					c := snap.Commits[0]
-					l.add(p.Yellow, c.Hash+" ").add(p.Text, theme.Fit(c.Subject, max(1, lastW-17))).add(p.Dim, theme.Fit(" "+ago(c.When), 9))
+					l.add(p.Yellow, sanitizeText(c.Hash)+" ").add(p.Text, theme.Fit(sanitizeText(c.Subject), max(1, lastW-17))).add(p.Dim, theme.Fit(" "+ago(c.When), 9))
 				} else {
 					l.add(p.Text, strings.Repeat(" ", lastW))
 				}
@@ -360,7 +379,7 @@ func (m *Model) renderGit(W, H int) []string {
 						if f.Kind == git.Conflict {
 							c = p.Red
 						}
-						l.add(c, " "+theme.Fit(pad+r.Name, lw-4-4))
+						l.add(c, " "+theme.Fit(pad+sanitizeText(r.Name), max(1, lw-4-4)))
 						return l
 					})
 				}
@@ -376,9 +395,9 @@ func (m *Model) renderGit(W, H int) []string {
 					rows = append(rows, func(bg string) *line {
 						l := newLine(bg)
 						if b.Current {
-							l.add(p.Green, "* ").add(p.Text, theme.FitMid(b.Name, max(1, lw-4-2-20)))
+							l.add(p.Green, "* ").add(p.Text, theme.FitMid(sanitizeText(b.Name), max(1, lw-4-2-20)))
 						} else {
-							l.add(p.Dim, "  ").add(p.Muted, theme.FitMid(b.Name, max(1, lw-4-2-20)))
+							l.add(p.Dim, "  ").add(p.Muted, theme.FitMid(sanitizeText(b.Name), max(1, lw-4-2-20)))
 						}
 						l.add(p.Yellow, theme.Fit(b.Track, 9)).add(p.Dim, theme.Fit(" "+ago(b.When), 11))
 						return l
@@ -397,13 +416,15 @@ func (m *Model) renderGit(W, H int) []string {
 					rows = append(rows, func(bg string) *line {
 						refs := ""
 						if c.Refs != "" {
-							refs = "(" + c.Refs + ") "
+							refs = "(" + sanitizeText(c.Refs) + ") "
 						}
-						used := len([]rune(c.Graph)) + len(c.Hash) + 1 + len([]rune(refs))
+						graphStr := sanitizeText(c.Graph)
+						hashStr := sanitizeText(c.Hash)
+						used := len([]rune(graphStr)) + len(hashStr) + 1 + len([]rune(refs))
 						l := newLine(bg)
-						l.add(p.Accent2, c.Graph).add(p.Yellow, c.Hash+" ").add(p.Green, refs).add(p.Text, theme.Fit(c.Subject, max(1, graphW-used-metaW)))
+						l.add(p.Accent2, graphStr).add(p.Yellow, hashStr+" ").add(p.Green, refs).add(p.Text, theme.Fit(sanitizeText(c.Subject), max(1, graphW-used-metaW)))
 						if metaW > 0 {
-							l.add(p.Dim, theme.Fit(" "+c.Author+" · "+ago(c.When), metaW))
+							l.add(p.Dim, theme.Fit(" "+sanitizeText(c.Author)+" · "+ago(c.When), metaW))
 						}
 						return l
 					})
@@ -414,7 +435,7 @@ func (m *Model) renderGit(W, H int) []string {
 				for _, s := range v.snap.Stashes {
 					s := s
 					rows = append(rows, func(bg string) *line {
-						return newLine(bg).add(p.Accent2, s.Ref+" ").add(p.Text, theme.Fit(s.Message, max(1, inner-len(s.Ref)-1)))
+						return newLine(bg).add(p.Accent2, sanitizeText(s.Ref)+" ").add(p.Text, theme.Fit(sanitizeText(s.Message), max(1, lw-4-len(s.Ref)-1)))
 					})
 				}
 				left = append(left, listPanel("Stash", rows, g.at(paneStash, len(rows)), m.focus == paneStash, "no stashes", "", lw, h)...)
@@ -473,7 +494,7 @@ func (m *Model) renderGit(W, H int) []string {
 	return out[:H]
 }
 
-func tabs(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+func tabs(s string) string { return sanitizeText(s) }
 
 func (m *Model) renderGitDiff(v gitView, w, h int) []string {
 	p := theme.Active()
@@ -541,13 +562,14 @@ func (m *Model) renderGitDiff(v gitView, w, h int) []string {
 		}
 		for _, r := range split[top:min(len(split), top+height)] {
 			if r.full != "" {
+				full := sanitizeText(r.full)
 				switch r.fullKind {
 				case rowFile:
-					content = append(content, newLine(p.PanelAlt).bold(p.Accent, theme.Fit(" "+r.full, width)).String())
+					content = append(content, newLine(p.PanelAlt).bold(p.Accent, theme.Fit(" "+full, width)).String())
 				case rowHunk:
-					content = append(content, newLine(p.Panel).add(p.Accent2, theme.Fit(" "+r.full, width)).String())
+					content = append(content, newLine(p.Panel).add(p.Accent2, theme.Fit(" "+full, width)).String())
 				default:
-					content = append(content, newLine(p.Panel).add(p.Dim, "  "+r.full).String())
+					content = append(content, newLine(p.Panel).add(p.Dim, "  "+full).String())
 				}
 				continue
 			}
@@ -584,11 +606,11 @@ func (m *Model) renderGitDiff(v gitView, w, h int) []string {
 				if selBg != "" {
 					bg = selBg
 				}
-				l.addStyled(p.Accent, bg, true, theme.Fit(" "+r.text, width))
+				l.addStyled(p.Accent, bg, true, theme.Fit(" "+sanitizeText(r.text), width))
 			case rowNote:
-				l.addStyled(p.Dim, selBg, false, theme.Fit("  "+r.text, width))
+				l.addStyled(p.Dim, selBg, false, theme.Fit("  "+sanitizeText(r.text), width))
 			case rowHunk:
-				l.add(p.Accent, mark).addStyled(p.Accent2, selBg, false, theme.Fit(" "+r.text, width-1))
+				l.add(p.Accent, mark).addStyled(p.Accent2, selBg, false, theme.Fit(" "+sanitizeText(r.text), width-1))
 			default:
 				bg, fg, sign := "", p.Text, " "
 				switch r.kind {
@@ -601,7 +623,7 @@ func (m *Model) renderGitDiff(v gitView, w, h int) []string {
 				}
 				text := sign + tabs(r.text)
 				if r.kind == rowMarker {
-					text = r.text
+					text = sanitizeText(r.text)
 				}
 				if selBg != "" {
 					bg = selBg
@@ -667,9 +689,9 @@ func (m *Model) renderGitCommands(v gitView, w, h int) []string {
 			} else {
 				l.add(p.Red, "✗ ")
 			}
-			l.add(p.Accent2, theme.FitMid(names[c.Root], nameW)).add(p.Text, " git "+git.FormatArgs(c.Args)).add(p.Dim, fmt.Sprintf("  %dms", c.Ms))
+			l.add(p.Accent2, theme.FitMid(sanitizeText(names[c.Root]), nameW)).add(p.Text, " git "+sanitizeText(git.FormatArgs(c.Args))).add(p.Dim, fmt.Sprintf("  %dms", c.Ms))
 			if !c.OK && c.Message != "" {
-				l.add(p.Red, "  "+c.Message)
+				l.add(p.Red, "  "+sanitizeText(c.Message))
 			}
 			return l
 		})

@@ -765,3 +765,64 @@ func TestRestartOfAGroupLeavesItsStoppedMembersAlone(t *testing.T) {
 		t.Fatalf("b = %s, a service named on its own must start", st)
 	}
 }
+
+func TestReloadRejectsRawConfigAndSupportsProfiles(t *testing.T) {
+	dir := t.TempDir()
+	yaml := "services:\n  a: { cmd: sleep 30, autostart: false }\nprofiles:\n  debug:\n    services:\n      b: { cmd: sleep 30, autostart: false }\n"
+	os.WriteFile(filepath.Join(dir, "orbit.yaml"), []byte(yaml), 0o600)
+	cfg, err := config.LoadConfig(config.LoadOptions{Dir: dir, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	sup := supervisor.New(cfg, supervisor.Options{StateDir: stateDir})
+	srv := NewServer(sup, ServerOptions{})
+	started, err := srv.Start()
+	if err != nil || !started {
+		t.Fatalf("start: %v %v", started, err)
+	}
+	defer srv.Close()
+	defer sup.Dispose()
+
+	c, err := Connect(srv.Path(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// Raw config over IPC must be rejected (no nil-deref panic, no validation bypass).
+	var out map[string]any
+	if err := c.Call(MethodReload, map[string]any{"config": map[string]any{"order": []string{"ghost"}, "services": map[string]any{}}}, &out); err == nil {
+		t.Fatal("expected raw config reload over IPC to be rejected")
+	}
+
+	// Switching profiles via server-side disk reload succeeds.
+	var res struct {
+		OK   bool              `json:"ok"`
+		Diff config.ConfigDiff `json:"diff"`
+	}
+	if err := c.Call(MethodReload, map[string]any{"profiles": []string{"debug"}}, &res); err != nil || !res.OK {
+		t.Fatalf("reload profiles: %v %+v", err, res)
+	}
+	if sup.Service("b") == nil {
+		t.Fatal("expected profile service b after reload")
+	}
+}
+
+func TestServerCloseDoesNotUnlinkForeignSocket(t *testing.T) {
+	e := setup(t, "foreign", svc("a", "sleep 30"))
+	second := NewServer(e.sup, ServerOptions{})
+	started, err := second.Start()
+	if err != nil || started {
+		t.Fatalf("second.Start() = (%v, %v), want (false, nil)", started, err)
+	}
+	second.Close()
+	if _, err := os.Stat(e.server.Path()); err != nil {
+		t.Fatalf("second.Close() unlinked live socket: %v", err)
+	}
+	c, err := Connect(e.server.Path(), time.Second)
+	if err != nil {
+		t.Fatalf("first server became unreachable after second.Close(): %v", err)
+	}
+	c.Close()
+}

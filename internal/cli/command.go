@@ -46,15 +46,19 @@ func Parse(args []string) (Invocation, error) {
 	} else {
 		pos = append(pos, tail...)
 	}
-	if opts.Help || opts.Version || len(pos) == 0 {
+	if opts.Help || opts.Version {
 		return inv, nil
 	}
-	command, rest := pos[0], pos[1:]
-	if slices.Contains(Subcommands, command) {
-		inv.Sub, inv.Rest = command, rest
-	} else {
-		// `orbit <dir>`: the TUI for that directory
-		inv.Dir, inv.Rest = command, rest
+	var rest []string
+	if len(pos) > 0 {
+		command := pos[0]
+		rest = pos[1:]
+		if slices.Contains(Subcommands, command) {
+			inv.Sub, inv.Rest = command, rest
+		} else {
+			// `orbit <dir>`: the TUI for that directory
+			inv.Dir, inv.Rest = command, rest
+		}
 	}
 
 	maxExtra := 0

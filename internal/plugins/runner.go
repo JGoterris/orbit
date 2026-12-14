@@ -174,14 +174,15 @@ func (r *missingRunner) StartTime() int64                         { return 0 }
 func (r *missingRunner) ContainerID() string                      { return "" }
 
 // routeService hands what a plugin says about one of its services to the runner that follows it.
-func (m *Manager) routeService(msg protocol.Message) {
+// Notifications for a service owned by a different plugin are dropped.
+func (m *Manager) routeService(plugin string, msg protocol.Message) {
 	switch msg.Method {
 	case protocol.NotifyServiceLog:
 		var l protocol.ServiceLog
 		if json.Unmarshal(msg.Params, &l) != nil {
 			return
 		}
-		if r := m.follower(l.Name); r != nil {
+		if r := m.follower(l.Name); r != nil && r.plugin == plugin {
 			r.output(l.Stream, Clean(l.Text))
 		}
 	case protocol.NotifyExited:
@@ -189,7 +190,7 @@ func (m *Manager) routeService(msg protocol.Message) {
 		if json.Unmarshal(msg.Params, &e) != nil {
 			return
 		}
-		if r := m.follower(e.Name); r != nil {
+		if r := m.follower(e.Name); r != nil && r.plugin == plugin {
 			r.exited(e.Code, Clean(e.Reason))
 		}
 	}

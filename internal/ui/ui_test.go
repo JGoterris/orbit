@@ -19,6 +19,7 @@ import (
 	"github.com/JGoterris/orbit/internal/core/runner"
 	"github.com/JGoterris/orbit/internal/core/supervisor"
 	"github.com/JGoterris/orbit/internal/ui/theme"
+	"github.com/JGoterris/orbit/pluginsdk/protocol"
 )
 
 // On Windows a process service runs as `<this binary> __wrap …` (see runner.RunWrap). Here that binary is the test
@@ -979,5 +980,41 @@ func TestWrapCellsNeverOverflowsARow(t *testing.T) {
 		if ansi.StringWidth(r) > 9 {
 			t.Fatalf("row %q is %d cells wide", r, ansi.StringWidth(r))
 		}
+	}
+}
+
+func TestSmallTerminalLayoutAndSanitizeAndPluginPickIndex(t *testing.T) {
+	// distribute must terminate and sum to total when total < len(weights)*minimum
+	got := distribute(5, []int{1, 1, 1, 1}, 3)
+	sum := 0
+	for _, n := range got {
+		sum += n
+	}
+	if len(got) != 4 || sum != 5 {
+		t.Fatalf("distribute(5, 4x1, 3) = %v (sum %d)", got, sum)
+	}
+	if blank(-10, "") != "" || clamp("hello", -4, "") != "" {
+		t.Fatal("negative width helpers must return empty string without panicking")
+	}
+	if clean := sanitizeText("ok\x1b]52;c;Zm9v\x07\x1b[31m!\r\n"); clean != "ok!" {
+		t.Fatalf("sanitizeText = %q, want %q", clean, "ok!")
+	}
+	// Pressing down while plugin pick options are loading must not set d.idx = -1 and panic on enter.
+	m, _ := newModel(t)
+	d := &pluginDialog{
+		kind:    "pick",
+		loading: true,
+		def:     protocol.Action{ID: "a", Inputs: []protocol.Input{{Name: "x", Kind: "pick"}}},
+		values:  map[string]string{},
+	}
+	m.plug.dialog = d
+	m.mode = modePlugin
+	m.keyInPluginDialog(key("down"))
+	if d.idx < 0 {
+		t.Fatalf("d.idx = %d, must never be negative", d.idx)
+	}
+	m.onPluginOptions(pluginOptionsMsg{d: d, options: []protocol.Option{{Label: "one", Value: "1"}}})
+	if d.idx != 0 {
+		t.Fatalf("d.idx after options = %d, want 0", d.idx)
 	}
 }

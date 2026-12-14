@@ -1,11 +1,14 @@
 package plugins
 
 import (
+	"encoding/json"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/JGoterris/orbit/internal/core/logs"
+	"github.com/JGoterris/orbit/internal/core/runner"
 	"github.com/JGoterris/orbit/pluginsdk/protocol"
 )
 
@@ -122,5 +125,41 @@ func TestClean(t *testing.T) {
 		if got := Clean(in); got != want {
 			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRouteServiceDropsCrossPluginNotifications(t *testing.T) {
+	m := &Manager{services: map[string]*serviceRunner{}}
+	var logged []string
+	var exited bool
+	r := &serviceRunner{
+		plugin: "owner",
+		cb: runner.Callbacks{
+			Log:  func(_ logs.Stream, text string) { logged = append(logged, text) },
+			Exit: func(_ *int, _ string) { exited = true },
+		},
+	}
+	m.services["svc"] = r
+
+	// Spoofed notifications from a different plugin must be dropped.
+	m.routeService("attacker", protocol.Message{
+		Method: protocol.NotifyServiceLog,
+		Params: json.RawMessage(`{"name":"svc","stream":"stdout","text":"spoofed"}`),
+	})
+	m.routeService("attacker", protocol.Message{
+		Method: protocol.NotifyExited,
+		Params: json.RawMessage(`{"name":"svc","code":1,"reason":"killed"}`),
+	})
+	if len(logged) != 0 || exited {
+		t.Fatalf("cross-plugin spoof succeeded: logged=%v exited=%v", logged, exited)
+	}
+
+	// Notifications from the owning plugin are delivered.
+	m.routeService("owner", protocol.Message{
+		Method: protocol.NotifyServiceLog,
+		Params: json.RawMessage(`{"name":"svc","stream":"stdout","text":"real"}`),
+	})
+	if len(logged) != 1 || logged[0] != "real" {
+		t.Fatalf("owner log not delivered: %v", logged)
 	}
 }

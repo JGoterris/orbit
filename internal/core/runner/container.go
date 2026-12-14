@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,12 +40,21 @@ func (c *containerRunner) ContainerID() string {
 
 // runStreaming runs a launcher command (e.g. an image pull) streaming its stderr into the logs; it returns its
 // exit code and stdout.
-func (c *containerRunner) runStreaming(argv []string, dir string) (int, string, error) {
+func (c *containerRunner) runStreaming(argv []string, dir string, env map[string]string) (int, string, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = proc.EnvList(env)
+	}
 	stdout, err1 := cmd.StdoutPipe()
 	stderr, err2 := cmd.StderrPipe()
-	if err := firstErr(err1, err2, cmd.Start()); err != nil {
+	if err1 != nil {
+		return 127, "", err1
+	}
+	if err2 != nil {
+		return 127, "", err2
+	}
+	if err := cmd.Start(); err != nil {
 		return 127, "", err
 	}
 	var out strings.Builder
@@ -236,8 +246,14 @@ func (r *DockerRunner) Start() error {
 	for _, p := range r.svc.Ports {
 		argv = append(argv, "-p", p)
 	}
-	for k, v := range r.svc.Env {
-		argv = append(argv, "-e", k+"="+v)
+	envKeys := make([]string, 0, len(r.svc.Env))
+	for k := range r.svc.Env {
+		envKeys = append(envKeys, k)
+	}
+	slices.Sort(envKeys)
+	for _, k := range envKeys {
+		// Pass only `-e KEY` so secret values come from cmd.Env rather than argv/logs/procfs.
+		argv = append(argv, "-e", k)
 	}
 	for _, v := range r.svc.Volumes {
 		argv = append(argv, "-v", v)
@@ -248,7 +264,7 @@ func (r *DockerRunner) Start() error {
 		argv = append(argv, SplitArgs(r.svc.Cmd)...)
 	}
 	r.cb.Log(logs.System, "$ "+strings.Join(argv, " "))
-	code, stdout, err := r.runStreaming(argv, r.svc.Cwd)
+	code, stdout, err := r.runStreaming(argv, r.svc.Cwd, r.svc.Env)
 	if err != nil {
 		return fmt.Errorf("docker run failed: %w", err)
 	}
@@ -313,7 +329,7 @@ func (r *ComposeRunner) Attach(*state.SavedService) (bool, error) {
 func (r *ComposeRunner) Start() error {
 	argv := append(r.base(), "up", "-d", "--no-deps", r.svc.ComposeService)
 	r.cb.Log(logs.System, "$ "+strings.Join(argv, " "))
-	code, _, err := r.runStreaming(argv, r.svc.Cwd)
+	code, _, err := r.runStreaming(argv, r.svc.Cwd, r.svc.Env)
 	if err != nil {
 		return fmt.Errorf("docker compose up failed: %w", err)
 	}

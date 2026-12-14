@@ -82,6 +82,7 @@ func CleanViewData(d *protocol.ViewData) {
 		}
 		for i := range l.Items {
 			it := &l.Items[i]
+			it.ID = Clean(it.ID)
 			it.Icon = Clean(it.Icon)
 			it.Badges = cleanBadges(it.Badges)
 			for k, c := range it.Cells {

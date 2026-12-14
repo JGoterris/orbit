@@ -49,11 +49,11 @@ func (m *Model) keyInTasks(k tea.KeyMsg) tea.Cmd {
 	case "up", "k", "ctrl+p":
 		m.taskIdx = max(0, m.taskIdx-1)
 	case "down", "j", "ctrl+n":
-		m.taskIdx = min(len(order)-1, m.taskIdx+1)
+		m.taskIdx = max(0, min(len(order)-1, m.taskIdx+1))
 	case "g", "home":
 		m.taskIdx = 0
 	case "G", "end":
-		m.taskIdx = len(order) - 1
+		m.taskIdx = max(0, len(order)-1)
 	case "enter":
 		m.mode = modeNormal
 		if m.taskIdx >= 0 && m.taskIdx < len(order) {

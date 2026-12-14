@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -9,9 +10,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
+
+var copyTmpSeq atomic.Uint64
 
 // Worktree is the linked git worktree (`git worktree add`) a project lives in. Two worktrees of a repo are two copies
 // of the same project: orbit keeps their containers, compose projects and named volumes apart by Instance, while the
@@ -149,19 +153,32 @@ func worktreeCopyPatterns(doc *Map) []string {
 // copyFromMain copies the files matching patterns that root lacks from the main worktree. Files that exist are never
 // touched, so a worktree keeps the changes made to its copies. It returns what it copied, relative to root.
 func copyFromMain(patterns []string, mainRoot, root string) []string {
+	srcRoot, err := os.OpenRoot(mainRoot)
+	if err != nil {
+		return nil
+	}
+	defer srcRoot.Close()
+	dstRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer dstRoot.Close()
+
 	var copied []string
-	mainFS := os.DirFS(mainRoot)
+	mainFS := srcRoot.FS()
 	for _, pattern := range patterns {
 		matches, err := doublestar.Glob(mainFS, pattern, doublestar.WithFilesOnly(), doublestar.WithNoFollow())
 		if err != nil {
 			continue
 		}
 		for _, rel := range matches {
-			dst := filepath.Join(root, filepath.FromSlash(rel))
-			if _, err := os.Lstat(dst); err == nil || !os.IsNotExist(err) {
+			if hasSymlinkComponent(srcRoot, rel) {
 				continue
 			}
-			if copyFile(filepath.Join(mainRoot, filepath.FromSlash(rel)), dst) == nil {
+			if _, err := dstRoot.Lstat(rel); err == nil || !os.IsNotExist(err) {
+				continue
+			}
+			if copyFileRoot(srcRoot, dstRoot, rel) == nil {
 				copied = append(copied, rel)
 			}
 		}
@@ -169,30 +186,82 @@ func copyFromMain(patterns []string, mainRoot, root string) []string {
 	return copied
 }
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+// hasSymlinkComponent reports whether rel or any of its parent directories inside r is a symlink.
+func hasSymlinkComponent(r *os.Root, rel string) bool {
+	clean := slashpath.Clean(rel)
+	if clean == "." || clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") {
+		return true
+	}
+	parts := strings.Split(clean, "/")
+	cur := ""
+	for _, part := range parts {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := r.Lstat(cur)
+		if err != nil {
+			return true
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func copyFileRoot(srcRoot, dstRoot *os.Root, rel string) error {
+	info, err := srcRoot.Lstat(rel)
+	if err != nil || !info.Mode().IsRegular() {
+		return fs.ErrInvalid
+	}
+	in, err := srcRoot.Open(rel)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return fs.ErrInvalid
+	dir := slashpath.Dir(rel)
+	if dir != "." {
+		if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if hasSymlinkComponent(dstRoot, dir) {
+			return fs.ErrInvalid
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+	// write to a unique temp file inside dstRoot and hard-link it into place so concurrent loaders never see a
+	// half-written file and an existing destination is never overwritten.
+	tmpName := fmt.Sprintf(".orbit-copy-%d-%d.tmp", os.Getpid(), copyTmpSeq.Add(1))
+	tmpRel := tmpName
+	if dir != "." {
+		tmpRel = dir + "/" + tmpName
 	}
-	// O_EXCL: two orbits loading the worktree at once must not interleave their writes
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	out, err := dstRoot.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
-		os.Remove(dst)
+		dstRoot.Remove(tmpRel)
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		dstRoot.Remove(tmpRel)
+		return err
+	}
+	defer dstRoot.Remove(tmpRel)
+	if err := dstRoot.Link(tmpRel, rel); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		// filesystems without hard links (e.g. FAT/exFAT): only rename when rel does not exist
+		if _, statErr := dstRoot.Lstat(rel); statErr == nil || !os.IsNotExist(statErr) {
+			return fs.ErrExist
+		}
+		return dstRoot.Rename(tmpRel, rel)
+	}
+	return nil
 }
 
 // namedVolume is whether the source of a `-v` mapping is a docker named volume rather than a host path.

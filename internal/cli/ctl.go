@@ -188,7 +188,11 @@ func runReload(cfg *config.OrbitConfig, sendConfig bool) int {
 	}
 	var params any
 	if sendConfig {
-		params = map[string]any{"config": cfg}
+		profs := cfg.Profiles
+		if profs == nil {
+			profs = []string{}
+		}
+		params = map[string]any{"profiles": profs}
 	}
 	if err := client.Call(ipc.MethodReload, params, &res); err != nil {
 		errorln(err.Error())

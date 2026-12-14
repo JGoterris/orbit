@@ -139,17 +139,36 @@ func manifestRoot(tmp string) (string, error) {
 
 func (s *Staged) Commit() (*Plugin, error) {
 	name := s.Plugin.Manifest.Name
+	if !ValidName(name) {
+		return nil, fmt.Errorf("invalid plugin name %q", name)
+	}
 	dest := filepath.Join(Root(), name)
-	if err := os.RemoveAll(dest); err != nil {
-		return nil, err
+	backup := ""
+	if _, err := os.Lstat(dest); err == nil {
+		backup = filepath.Join(Root(), fmt.Sprintf(".backup-%s-%d", name, os.Getpid()))
+		_ = os.RemoveAll(backup)
+		if err := os.Rename(dest, backup); err != nil {
+			return nil, err
+		}
+	}
+	rollback := func() {
+		if backup != "" {
+			_ = os.RemoveAll(dest)
+			_ = os.Rename(backup, dest)
+		}
 	}
 	if err := os.Rename(s.Plugin.Dir, dest); err != nil {
+		rollback()
 		return nil, err
+	}
+	if err := writeMeta(dest, s.Plugin.Meta); err != nil {
+		rollback()
+		return nil, err
+	}
+	if backup != "" {
+		os.RemoveAll(backup)
 	}
 	os.RemoveAll(s.tmp)
-	if err := writeMeta(dest, s.Plugin.Meta); err != nil {
-		return nil, err
-	}
 	return Load(name)
 }
 
@@ -166,11 +185,14 @@ func Link(src string) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !ValidName(m.Name) {
+		return nil, fmt.Errorf("invalid plugin name %q", m.Name)
+	}
 	dest := filepath.Join(Root(), m.Name)
 	if err := os.RemoveAll(dest); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return nil, err
 	}
 	if err := writeMeta(dest, Meta{Source: abs, Version: m.Version, Linked: true, Path: abs}); err != nil {

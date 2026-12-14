@@ -1791,6 +1791,18 @@ func (s *Supervisor) Reload(next *config.OrbitConfig) (config.ConfigDiff, error)
 	return s.applyConfig(next, nil)
 }
 
+// ReloadProfiles re-reads the config file with the given active profiles and applies the difference.
+func (s *Supervisor) ReloadProfiles(profiles []string) (config.ConfigDiff, error) {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+	prev := s.Config()
+	loaded, err := config.LoadConfig(config.LoadOptions{File: prev.File, Dir: prev.Root, AllowEmpty: true, Profiles: profiles, ProfilesSet: true})
+	if err != nil {
+		return config.ConfigDiff{}, err
+	}
+	return s.applyConfig(loaded, nil)
+}
+
 // applyConfig is Reload without the lock. The services in skip are not restarted even if they changed: they pick the
 // new config up themselves (see movePort).
 func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool) (config.ConfigDiff, error) {
@@ -1801,6 +1813,15 @@ func (s *Supervisor) applyConfig(given *config.OrbitConfig, skip map[string]bool
 		loaded, err = config.LoadConfig(config.LoadOptions{File: prev.File, Dir: prev.Root, AllowEmpty: true, Profiles: prev.Profiles, ProfilesSet: true})
 		if err != nil {
 			return config.ConfigDiff{}, err
+		}
+	} else {
+		if loaded.Services == nil {
+			return config.ConfigDiff{}, fmt.Errorf("invalid config: missing services")
+		}
+		for _, name := range loaded.Order {
+			if loaded.Services[name] == nil {
+				return config.ConfigDiff{}, fmt.Errorf("invalid config: service %q is nil", name)
+			}
 		}
 	}
 	// the name is part of the state dir and the socket: it stays what this session started with
@@ -2026,7 +2047,7 @@ func (s *Supervisor) checkConfig() {
 	s.mu.Unlock()
 
 	var pending *PendingConfig
-	next, err := config.LoadConfig(config.LoadOptions{File: cur.File, Dir: cur.Root, AllowEmpty: true, Profiles: cur.Profiles, ProfilesSet: true})
+	next, err := config.LoadConfig(config.LoadOptions{File: cur.File, Dir: cur.Root, AllowEmpty: true, Profiles: cur.Profiles, ProfilesSet: true, ReadOnly: true})
 	if err != nil {
 		pending = &PendingConfig{Error: err.Error()}
 	} else {
@@ -2087,6 +2108,7 @@ type Like interface {
 	ToggleWatch(name string) string
 	ClearLogs(name string)
 	Reload(next *config.OrbitConfig) (config.ConfigDiff, error)
+	ReloadProfiles(profiles []string) (config.ConfigDiff, error)
 	// Pending is a change in the config file nobody applied yet (or the error that stops it from loading).
 	Pending() *PendingConfig
 	// Dispose stops everything this session owns and lets go (a remote one asks its daemon to quit).

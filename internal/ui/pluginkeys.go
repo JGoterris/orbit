@@ -313,8 +313,9 @@ func (m *Model) onPluginOptions(msg pluginOptionsMsg) {
 		return // cancelled while it loaded
 	}
 	d.loading = false
+	d.idx = 0
 	if msg.err != nil {
-		d.err = msg.err.Error()
+		d.err = plugins.Clean(msg.err.Error())
 		return
 	}
 	d.options = msg.options
@@ -328,7 +329,7 @@ func (m *Model) onPluginInvoked(msg pluginInvokedMsg) tea.Cmd {
 	m.plug.running = ""
 	var cmds []tea.Cmd
 	if msg.err != nil {
-		cmds = append(cmds, m.notify(msg.title+": "+firstLine(msg.err.Error()), p.Red))
+		cmds = append(cmds, m.notify(msg.title+": "+plugins.Clean(firstLine(msg.err.Error())), p.Red))
 	} else if t := msg.res.Toast; t != nil {
 		cmds = append(cmds, m.notify(t.Text, m.toneColor(t.Tone)))
 	} else {
@@ -391,12 +392,13 @@ func (m *Model) keyInPluginDialog(k tea.KeyMsg) tea.Cmd {
 		case "up", "ctrl+p":
 			d.idx = max(0, d.idx-1)
 		case "down", "ctrl+n":
-			d.idx = min(len(opts)-1, d.idx+1)
+			d.idx = max(0, min(len(opts)-1, d.idx+1))
 		case "enter":
 			if d.loading || len(opts) == 0 {
 				return nil
 			}
-			d.values[d.def.Inputs[d.step].Name] = opts[min(d.idx, len(opts)-1)].Value
+			idx := max(0, min(d.idx, len(opts)-1))
+			d.values[d.def.Inputs[d.step].Name] = opts[idx].Value
 			d.step++
 			return m.pluginDialogAdvance()
 		default:

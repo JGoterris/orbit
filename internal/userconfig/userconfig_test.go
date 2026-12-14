@@ -65,3 +65,24 @@ func TestReadIgnoresBadPluginEntries(t *testing.T) {
 		t.Fatalf("a bad entry must be skipped, not break the rest: %+v", c)
 	}
 }
+
+func TestWritePreservesPluginSettingsOnEnableToggle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	on, off := true, false
+	if !Write(Config{Plugins: map[string]PluginSetting{
+		"demo": {Enabled: &on, Settings: map[string]any{"token": "abc", "limit": float64(5)}},
+	}}) {
+		t.Fatal("initial Write failed")
+	}
+	if !Write(Config{Plugins: map[string]PluginSetting{"demo": {Enabled: &off}}}) {
+		t.Fatal("toggle Write failed")
+	}
+	got := Read().Plugins["demo"]
+	if got.Enabled == nil || *got.Enabled != false {
+		t.Fatalf("enabled = %v, want false", got.Enabled)
+	}
+	if got.Settings["token"] != "abc" {
+		t.Fatalf("plugin settings were wiped: %+v", got.Settings)
+	}
+}

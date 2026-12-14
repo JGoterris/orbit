@@ -200,3 +200,70 @@ func TestNamedVolume(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeCopyRejectsSymlinksAndReadOnlySkipsCopy(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	os.WriteFile(outside, []byte("TOP_SECRET\n"), 0o600)
+
+	mainRoot := t.TempDir()
+	wtRoot := t.TempDir()
+	os.WriteFile(filepath.Join(mainRoot, ".env"), []byte("OK=1\n"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(mainRoot, "link.env")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	os.MkdirAll(filepath.Join(mainRoot, "sub"), 0o755)
+	os.WriteFile(filepath.Join(mainRoot, "sub", "a.env"), []byte("SUB=1\n"), 0o600)
+	os.Symlink(filepath.Dir(outside), filepath.Join(wtRoot, "sub"))
+
+	copied := copyFromMain([]string{".env", "link.env", "sub/a.env"}, mainRoot, wtRoot)
+	if !slices.Equal(copied, []string{".env"}) {
+		t.Fatalf("copied = %v, want only [.env]", copied)
+	}
+	if _, err := os.Lstat(filepath.Join(wtRoot, "link.env")); !os.IsNotExist(err) {
+		t.Fatal("symlink source was copied into worktree")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(outside), "a.env")); !os.IsNotExist(err) {
+		t.Fatal("symlink destination allowed write outside worktree")
+	}
+}
+
+func TestLocalYAMLProfilesAndRejectsWorktreesAndBadNames(t *testing.T) {
+	// orbit.local.yaml can set default_profiles and define profiles
+	dir := project(t, map[string]string{
+		"orbit.yaml":       "services:\n  api: { cmd: echo api }\nprofiles:\n  debug:\n    services:\n      dbg: { cmd: echo dbg }\n",
+		"orbit.local.yaml": "default_profiles: [debug]\nprofiles:\n  extra:\n    services:\n      ex: { cmd: echo ex }\n",
+	})
+	cfg, err := LoadConfig(LoadOptions{Dir: dir, Env: noEnv})
+	if err != nil {
+		t.Fatalf("local profiles failed: %v", err)
+	}
+	if !slices.Equal(cfg.Profiles, []string{"debug"}) || cfg.Services["dbg"] == nil {
+		t.Fatalf("expected default_profiles from orbit.local.yaml: profiles=%v services=%v", cfg.Profiles, cfg.Order)
+	}
+
+	// orbit.local.yaml must reject worktrees
+	badWT := loadErr(t, map[string]string{
+		"orbit.yaml":       "services:\n  api: { cmd: echo api }\n",
+		"orbit.local.yaml": "worktrees:\n  copy: [.env]\n",
+	})
+	wantContains(t, badWT, "worktrees")
+
+	// dot and path-separator names must be rejected
+	for _, bad := range []string{".", "..", "a/b", `a\b`} {
+		got := loadErr(t, map[string]string{
+			"orbit.yaml": "services:\n  '" + bad + "': { cmd: echo x }\n",
+		})
+		wantContains(t, got, "invalid service name")
+	}
+
+	// IsSecretEnv catches embedded URL credentials and auth keys
+	if !IsSecretEnv("DATABASE_URL", "postgres://user:pass@localhost:5432/app") {
+		t.Error("expected DATABASE_URL with password to be secret")
+	}
+	if IsSecretEnv("DATABASE_URL", "postgres://localhost:5432/app") {
+		t.Error("expected passwordless DATABASE_URL not to be secret")
+	}
+	if !IsSecretEnv("AUTH_HEADER", "Bearer xyz") || !IsSecretEnv("JWT", "abc") {
+		t.Error("expected AUTH_HEADER and JWT to be secret")
+	}
+}

@@ -237,10 +237,24 @@ func Branches(root string) []BranchInfo {
 	return ParseBranches(r.Stdout)
 }
 
+// safeGitArg rejects empty strings, leading '-' (git option injection), and NUL/newline characters.
+func safeGitArg(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") {
+		return false
+	}
+	return !strings.ContainsAny(s, "\x00\r\n")
+}
+
 func Checkout(root, branch string) OpResult {
+	if !safeGitArg(branch) {
+		return OpResult{OK: false, Message: "invalid branch name"}
+	}
 	return do(root, []string{"switch", branch}, proc.Options{})
 }
 func CreateBranch(root, name string) OpResult {
+	if !safeGitArg(name) {
+		return OpResult{OK: false, Message: "invalid branch name"}
+	}
 	return do(root, []string{"switch", "-c", name}, proc.Options{})
 }
 
@@ -257,7 +271,10 @@ func Pull(root string) OpResult {
 func Push(root, branch string, hasUpstream bool) OpResult {
 	args := []string{"push"}
 	if !hasUpstream {
-		args = []string{"push", "-u", "origin", branch}
+		if !safeGitArg(branch) {
+			return OpResult{OK: false, Message: "invalid branch name"}
+		}
+		args = []string{"push", "-u", "origin", "--", "refs/heads/" + branch}
 	}
 	return do(root, args, proc.Options{Detached: true})
 }
