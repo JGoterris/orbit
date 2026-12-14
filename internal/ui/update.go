@@ -62,28 +62,30 @@ func (m *Model) afterRefresh() tea.Cmd {
 			m.selected = names[0]
 		}
 	}
-	// while scrolled up, new lines must not move what is being read (or copied): compensate the offset
-	key := m.logService() + "|" + m.view
-	lines := m.viewLines()
-	newest := 0
-	if len(lines) > 0 {
-		newest = lines[len(lines)-1].Seq
-	}
-	if m.seen.key == key && newest != m.seen.seq {
-		added := 0
-		for i := len(lines) - 1; i >= 0 && lines[i].Seq > m.seen.seq; i-- {
-			added++
+	// while scrolled up in a log-bearing view, new lines must not move what is being read (or copied)
+	if m.view == "logs" || m.view == "dashboard" {
+		key := m.logService() + "|" + m.view
+		lines := m.viewLines()
+		newest := 0
+		if len(lines) > 0 {
+			newest = lines[len(lines)-1].Seq
 		}
-		if (m.scrollBack > 0 || m.mode == modeCopy) && added > 0 {
-			m.scrollBack += added
-			m.unread += added
+		if m.seen.key == key && newest != m.seen.seq {
+			added := 0
+			for i := len(lines) - 1; i >= 0 && lines[i].Seq > m.seen.seq; i-- {
+				added++
+			}
+			if (m.scrollBack > 0 || m.mode == modeCopy) && added > 0 {
+				m.scrollBack += added
+				m.unread += added
+			}
 		}
+		m.seen.key, m.seen.seq = key, newest
+		if m.scrollBack == 0 {
+			m.unread = 0
+		}
+		m.clampScroll()
 	}
-	m.seen.key, m.seen.seq = key, newest
-	if m.scrollBack == 0 {
-		m.unread = 0
-	}
-	m.clampScroll()
 	// the pending config badge and its toast
 	var cmds []tea.Cmd
 	cmds = append(cmds, m.loadHistory())
@@ -239,6 +241,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.gen {
 			return m, nil
 		}
+		m.gitRootCache = map[string]string{}
+		m.envCacheValid = false
 		p := theme.Active()
 		if msg.err != nil {
 			return m, m.notify("orbit.yaml: "+msg.err.Error()+" (not applied)", p.Red)
@@ -940,16 +944,23 @@ func (m *Model) keyInCopy(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// handleMouse: clicks select services, focus panels and switch views; the wheel scrolls.
-func (m *Model) handleMouse(e tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeConsole || m.mode == modeStopping || m.plug.filtering != nil {
-		return m, nil
+// hasSubModal reports whether an in-view modal/prefix state (plugin filter bar, git prompt/confirm/copy/multi)
+// currently owns input and must block global shortcuts and mouse interaction.
+func (m *Model) hasSubModal() bool {
+	if m.plug.filtering != nil {
+		return true
 	}
 	if m.view == "git" {
 		g := m.gs()
-		if g.prompt != nil || g.confirm != nil || g.selOn || g.multi {
-			return m, nil
-		}
+		return g.prompt != nil || g.confirm != nil || g.selOn || g.multi
+	}
+	return false
+}
+
+// handleMouse: clicks select services, focus panels and switch views; the wheel scrolls.
+func (m *Model) handleMouse(e tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeConsole || m.mode == modeStopping || m.hasSubModal() {
+		return m, nil
 	}
 	m.geo.mu.Lock()
 	g := m.geo.geoData

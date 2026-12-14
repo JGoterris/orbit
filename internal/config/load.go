@@ -267,12 +267,11 @@ var PluginTypes = func() map[string]string { return nil }
 func IsCoreType(t ServiceType) bool { return slices.Contains(serviceTypes, t) }
 
 // unknownType is the error of a type nobody provides, with the way out when a plugin does.
-func unknownType(s string) string {
+func unknownType(s string, known map[string]string) string {
 	names := make([]string, len(serviceTypes))
 	for i, t := range serviceTypes {
 		names[i] = string(t)
 	}
-	known := PluginTypes()
 	var fromPlugins []string
 	for t := range known {
 		fromPlugins = append(fromPlugins, t)
@@ -286,7 +285,7 @@ func unknownType(s string) string {
 	return fmt.Sprintf("unknown type %q (expected %s)%s; a plugin can provide more types: orbit plugin ls", s, all, hint)
 }
 
-func parseService(name string, raw any, root string, base *ServiceConfig, composeFile string) *ServiceConfig {
+func parseService(name string, raw any, root string, base *ServiceConfig, composeFile string, pluginTypes map[string]string) *ServiceConfig {
 	path := "services." + name
 	var rec *Map
 	if s, ok := raw.(string); ok {
@@ -304,8 +303,8 @@ func parseService(name string, raw any, root string, base *ServiceConfig, compos
 	if s, ok := asString(rec.Get("type"), path+".type"); ok {
 		typ = ServiceType(s)
 		if !IsCoreType(typ) {
-			if _, ok := PluginTypes()[s]; !ok {
-				fail(unknownType(s), path+".type")
+			if _, ok := pluginTypes[s]; !ok {
+				fail(unknownType(s, pluginTypes), path+".type")
 			}
 		}
 	} else {
@@ -523,6 +522,10 @@ type LoadOptions struct {
 	ProfilesSet bool
 	// SavedProfiles gives the selection last saved for the project with this root and name, if any
 	SavedProfiles func(root, name string) ([]string, bool)
+	// AutoPorts overrides the `port: auto` allocator for this load (nil uses the package default).
+	AutoPorts func(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error)
+	// PluginTypes overrides the known plugin service types (type -> plugin) for this load (nil uses the package default).
+	PluginTypes func() map[string]string
 	// ReadOnly prevents LoadConfig from mutating disk (worktrees.copy and ports.json), used by validate and config watching.
 	ReadOnly bool
 	// errs collects errors instead of stopping at the first one (validate)
@@ -793,7 +796,12 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	if c.Name == "" {
 		c.Name = defaultProjectName(root)
 	}
-	autoPorts := portRefs(doc, imported, importedOrder, layers.removed, root, c.Name, opts.ReadOnly, opts.check)
+	autoPorts := portRefs(doc, imported, importedOrder, layers.removed, root, c.Name, opts.ReadOnly, opts.AutoPorts, opts.check)
+	pluginTypesFn := opts.PluginTypes
+	if pluginTypesFn == nil {
+		pluginTypesFn = PluginTypes
+	}
+	pluginTypes := pluginTypesFn()
 	globalEnv := asEnv(doc.Get("env"), "env")
 	globalEnvFiles := parseEnvFileRefs(doc.Get("env_file"), "env_file", root)
 	rawServices := asRecord(doc.Get("services"), "services")
@@ -813,7 +821,7 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 			if !validItemName(name) {
 				fail(fmt.Sprintf("invalid service name %s", jsonOf(name)), "services")
 			}
-			svc := parseService(name, rawServices.Get(name), root, imported[name], composeFirst)
+			svc := parseService(name, rawServices.Get(name), root, imported[name], composeFirst, pluginTypes)
 			if autoPorts[name] {
 				if svc.Type == TypeCompose || svc.Type == TypeExternal {
 					fail(fmt.Sprintf("`port: auto` needs a service orbit runs itself (a %s service publishes the ports it was given)", svc.Type), "services."+name+".port")

@@ -101,7 +101,7 @@ var serviceRefAttrs = []string{"port", "url"}
 
 // portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in place. imported are the
 // services read from compose files. It returns the services whose port was chosen automatically.
-func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, removed map[string]string, root, project string, readOnly bool, check func(func()) bool) map[string]bool {
+func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, removed map[string]string, root, project string, readOnly bool, picker func(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error), check func(func()) bool) map[string]bool {
 	raw := asRecord(doc.Get("services"), "services")
 	names := slices.Clone(raw.Keys())
 	for _, n := range importedOrder {
@@ -153,11 +153,14 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 	}
 	if len(wanted) > 0 {
 		check(func() {
-			picker := AutoPorts
-			if readOnly {
-				picker = PeekAutoPorts
+			p := picker
+			if p == nil {
+				p = AutoPorts
+				if readOnly {
+					p = PeekAutoPorts
+				}
 			}
-			chosen, err := picker(root, project, wanted, reserved)
+			chosen, err := p(root, project, wanted, reserved)
 			if err != nil {
 				fail("port: auto: "+err.Error(), "services."+wanted[0]+".port")
 			}

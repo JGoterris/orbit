@@ -140,10 +140,7 @@ func (m *Model) renderLogView(title string, w, h int, focused bool) []string {
 	if cursorIdx >= 0 {
 		selLo, selHi = min(cursorIdx, anchorIdx), max(cursorIdx, anchorIdx)
 	}
-	var isMatch func(logs.Line) bool
-	if m.search != "" {
-		isMatch = logs.Matcher(m.search)
-	}
+	isMatch := m.searchMatcher()
 
 	folded := 0
 	for _, l := range lines {

@@ -334,3 +334,27 @@ func TestHealthMutualExclusionAndProfileExtensionKeys(t *testing.T) {
 		t.Fatalf("cmd = %q", cfg.Services["api"].Cmd)
 	}
 }
+
+func TestLoadOptionsInjectAutoPortsAndPluginTypes(t *testing.T) {
+	dir := orbitYAML(t, "services:\n  k:\n    type: custom\n    port: auto\n    with: { ns: dev }\n")
+	cfg, err := LoadConfig(LoadOptions{
+		Dir: dir,
+		Env: noEnv,
+		AutoPorts: func(_, _ string, wanted []string, _ map[int]bool) (map[string]int, error) {
+			out := map[string]int{}
+			for i, w := range wanted {
+				out[w] = 19000 + i
+			}
+			return out, nil
+		},
+		PluginTypes: func() map[string]string {
+			return map[string]string{"custom": "demo"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig with injected hooks failed: %v", err)
+	}
+	if cfg.Services["k"].Port != 19000 || cfg.Services["k"].Type != "custom" {
+		t.Fatalf("service k = %+v", cfg.Services["k"])
+	}
+}

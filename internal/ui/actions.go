@@ -135,6 +135,7 @@ func (m *Model) toggleTrace(seq int) {
 	} else {
 		m.expanded[seq] = true
 	}
+	m.expandedVer++
 }
 
 func (m *Model) copyLines(lines []logs.Line, what string) tea.Cmd {
@@ -197,7 +198,7 @@ func (m *Model) jumpMatch(dir int, fromEnd bool) tea.Cmd {
 		return m.notify("no search: press /, tab, type, enter", p.Yellow)
 	}
 	lines := m.rawViewLines()
-	hit := logs.Matcher(m.search)
+	hit := m.searchMatcher()
 	var idxs []int
 	for i, l := range lines {
 		if hit(l) {

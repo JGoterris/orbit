@@ -230,16 +230,38 @@ type Model struct {
 	resRange resources.Range
 	logScope string // "selected" | "all"
 
-	filter     string
-	search     string
-	bar        input
-	barKind    string // "filter" | "search"
-	scrollBack int
-	showTime   bool
-	wrap       bool
-	fold       bool
-	expanded   map[int]bool
-	match      int // seq of the line n / N is on (0: none)
+	filter      string
+	search      string
+	bar         input
+	barKind     string // "filter" | "search"
+	scrollBack  int
+	showTime    bool
+	wrap        bool
+	fold        bool
+	expanded    map[int]bool
+	expandedVer int
+	match       int // seq of the line n / N is on (0: none)
+
+	rawCache struct {
+		valid   bool
+		ver     int
+		service string
+		filter  string
+		lines   []logs.Line
+	}
+	viewCache struct {
+		valid       bool
+		ver         int
+		service     string
+		filter      string
+		fold        bool
+		expandedVer int
+		lines       []logs.Line
+	}
+	searchCache struct {
+		query string
+		match func(logs.Line) bool
+	}
 
 	copyCursor int // seq (0: none)
 	copyAnchor int
@@ -247,11 +269,17 @@ type Model struct {
 	palette    input
 	paletteIdx int
 
-	envScroll  int
-	envCursor  int // variable under the cursor
-	envAnchor  int // where a range started (v), -1 for none
-	helpScroll int
-	envReveal  bool
+	envScroll       int
+	envCursor       int // variable under the cursor
+	envAnchor       int // where a range started (v), -1 for none
+	helpScroll      int
+	envReveal       bool
+	envCacheValid   bool
+	envCacheSvc     string
+	envCacheEntries []config.EnvEntry
+	envCacheMissing []string
+
+	gitRootCache map[string]string
 
 	themeEntries []themeEntry
 	themeIdx     int
@@ -337,6 +365,7 @@ func New(opts Options) *Model {
 		themeName:    initial, savedTheme: initial,
 		consoles:        console.NewManager(),
 		watchedConsoles: map[*console.Session]bool{},
+		gitRootCache:    map[string]string{},
 		lastStatus:      map[string]supervisor.Status{}, lastRes: map[string]resReport{},
 	}
 	m.initPlugins()
@@ -425,16 +454,54 @@ func (m *Model) logService() string {
 
 // rawViewLines are the lines that match the filter, stack traces included: what is copied, exported and searched.
 func (m *Model) rawViewLines() []logs.Line {
-	return logs.FilterLines(m.sup.LogStore().Lines(m.logService()), m.filter)
+	ver := m.sup.LogStore().Version()
+	svc := m.logService()
+	if m.rawCache.valid && m.rawCache.ver == ver && m.rawCache.service == svc && m.rawCache.filter == m.filter {
+		return m.rawCache.lines
+	}
+	lines := logs.FilterLines(m.sup.LogStore().Lines(svc), m.filter)
+	m.rawCache.valid = true
+	m.rawCache.ver = ver
+	m.rawCache.service = svc
+	m.rawCache.filter = m.filter
+	m.rawCache.lines = lines
+	return lines
 }
 
 // viewLines are the rows the focused log panel shows (after the filter and the folding).
 func (m *Model) viewLines() []logs.Line {
-	raw := m.rawViewLines()
-	if m.fold {
-		return logs.FoldTraces(raw, m.expanded)
+	ver := m.sup.LogStore().Version()
+	svc := m.logService()
+	if m.viewCache.valid && m.viewCache.ver == ver && m.viewCache.service == svc &&
+		m.viewCache.filter == m.filter && m.viewCache.fold == m.fold && m.viewCache.expandedVer == m.expandedVer {
+		return m.viewCache.lines
 	}
-	return raw
+	raw := m.rawViewLines()
+	lines := raw
+	if m.fold {
+		lines = logs.FoldTraces(raw, m.expanded)
+	}
+	m.viewCache.valid = true
+	m.viewCache.ver = ver
+	m.viewCache.service = svc
+	m.viewCache.filter = m.filter
+	m.viewCache.fold = m.fold
+	m.viewCache.expandedVer = m.expandedVer
+	m.viewCache.lines = lines
+	return lines
+}
+
+func (m *Model) searchMatcher() func(logs.Line) bool {
+	if m.search == "" {
+		return nil
+	}
+	if m.searchCache.match != nil && m.searchCache.query == m.search {
+		return m.searchCache.match
+	}
+	fn := logs.Matcher(m.search)
+	m.searchCache.query = m.search
+	m.searchCache.match = fn
+	return fn
 }
 
 func (m *Model) viewDef() viewDef { return m.viewByID(m.view) }

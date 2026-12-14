@@ -319,11 +319,21 @@ func (m *Model) envCopy(full bool) tea.Cmd {
 func envPageSize(height int) int { return max(3, min(height-4, 30)-5) }
 
 func (m *Model) envEntries() ([]config.EnvEntry, []string) {
+	if m.mode == modeEnv && m.envCacheValid && m.envCacheSvc == m.selected {
+		return m.envCacheEntries, m.envCacheMissing
+	}
 	svc := m.sup.Service(m.selected)
 	if svc == nil {
 		return nil, nil
 	}
-	return config.ResolveEnv(svc.Env, svc.EnvFiles, m.sup.Config().Root)
+	entries, missing := config.ResolveEnv(svc.Env, svc.EnvFiles, m.sup.Config().Root)
+	if m.mode == modeEnv {
+		m.envCacheValid = true
+		m.envCacheSvc = m.selected
+		m.envCacheEntries = entries
+		m.envCacheMissing = missing
+	}
+	return entries, missing
 }
 
 // envRow is one screen row of the env overlay; a long value takes several, the continuation ones with no key.

@@ -1130,3 +1130,60 @@ func TestPhase2UIFixes(t *testing.T) {
 		t.Fatalf("stale reloadDoneMsg produced toast: %+v", switchedModel.toast)
 	}
 }
+
+func TestPhase4UICachesAndCentralizedModalGuard(t *testing.T) {
+	m, sup := newModel(t)
+	m.setView("logs")
+	sup.LogStore().Append("api", logs.Stdout, "hello world")
+	sup.LogStore().Append("api", logs.Stderr, "Error: boom")
+	sup.LogStore().Append("api", logs.Stderr, "    at handler (/app/a.js:1:1)")
+	sup.LogStore().Append("api", logs.Stderr, "    at router (/app/b.js:2:2)")
+
+	// 1. Log caches hit on repeated reads and invalidate on new log / filter / toggleTrace
+	v1 := m.viewLines()
+	v2 := m.viewLines()
+	if len(v1) != 2 || len(v2) != 2 || !m.viewCache.valid || !m.rawCache.valid {
+		t.Fatalf("folded viewLines = %d / %d, cache valid = %v/%v", len(v1), len(v2), m.rawCache.valid, m.viewCache.valid)
+	}
+	m.toggleTrace(v1[1].Seq)
+	v3 := m.viewLines()
+	if len(v3) != 4 {
+		t.Fatalf("unfolded viewLines = %d, want 4", len(v3))
+	}
+	m.filter = "hello"
+	v4 := m.viewLines()
+	if len(v4) != 1 || v4[0].Text != "hello world" {
+		t.Fatalf("filtered viewLines = %+v", v4)
+	}
+
+	// 2. Env cache populates while modeEnv is active and resets on reloadDoneMsg
+	m.openEnv()
+	e1, _ := m.envEntries()
+	if !m.envCacheValid {
+		t.Fatal("expected envCacheValid after envEntries in modeEnv")
+	}
+	e2, _ := m.envEntries()
+	if len(e1) != len(e2) {
+		t.Fatalf("cached env entries mismatch: %d vs %d", len(e1), len(e2))
+	}
+	m.Update(reloadDoneMsg{gen: m.gen})
+	if m.envCacheValid {
+		t.Fatal("reloadDoneMsg should invalidate envCacheValid")
+	}
+
+	// 3. Centralized hasSubModal covers plugin filter and git modals
+	m.mode = modeNormal
+	if m.hasSubModal() {
+		t.Fatal("expected hasSubModal == false in clean normal mode")
+	}
+	m.plug.filtering = &pluginPane{}
+	if !m.hasSubModal() {
+		t.Fatal("expected hasSubModal == true when plugin filter is open")
+	}
+	m.plug.filtering = nil
+	m.setView("git")
+	m.gs().multi = true
+	if !m.hasSubModal() {
+		t.Fatal("expected hasSubModal == true in git multi-repo mode")
+	}
+}

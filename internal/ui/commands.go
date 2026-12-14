@@ -87,7 +87,7 @@ func (m *Model) commands() []command {
 			m.focus = paneLogs
 			return nil
 		})
-		if git.FindRoot(svc.Cwd) != "" {
+		if m.gitRootOf(svc.Cwd) != "" {
 			add("git-"+n, "Open "+n+" in lazygit", "L", func(m *Model) tea.Cmd { return m.serviceLazygit(n) })
 		}
 		if svc.Port != 0 || svc.URL != "" {
@@ -158,11 +158,27 @@ func (m *Model) cycleRange() tea.Cmd {
 	return m.loadHistory()
 }
 
+func (m *Model) gitRootOf(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	if m.gitRootCache == nil {
+		m.gitRootCache = map[string]string{}
+	}
+	if root, ok := m.gitRootCache[cwd]; ok {
+		return root
+	}
+	root := git.FindRoot(cwd)
+	m.gitRootCache[cwd] = root
+	return root
+}
+
 func (m *Model) openEnv() {
 	if m.selected == "" {
 		return
 	}
 	m.envScroll, m.envCursor, m.envAnchor, m.envReveal = 0, 0, -1, false
+	m.envCacheValid = false
 	m.mode = modeEnv
 }
 
