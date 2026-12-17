@@ -21,6 +21,8 @@ A single static binary written in Go ([Bubble Tea](https://github.com/charmbrace
 - **Healthchecks, restart policies, watch mode, lifecycle hooks** and desktop notifications on crashes.
 - **Profiles** (`--profile debug`) to turn optional services and settings on and off, live.
 - **Tasks** (`orbit run migrate`, or from the command palette) for the commands you run by hand.
+- **Git worktrees**: one copy of the stack per worktree, with its own ports, containers and volumes, side by side;
+  `orbit worktree add feat-x` makes one, nested repositories included. See [worktrees](docs/configuration.md#git-worktrees).
 - **Embedded console** (`psql`, `rails console`, a container shell) without leaving orbit.
 - **Git view** across all your service repos with multi-repo fetch / pull / push, and [lazygit](https://github.com/jesseduffield/lazygit) one key away.
 - Several projects, themes, and a local socket to script it from outside.

@@ -36,7 +36,7 @@ The tools:
 
 | Tool | What it does |
 | --- | --- |
-| `overview` | the project: services (type, port, url, dependencies, autostart, status), groups, tasks and profiles |
+| `overview` | the project: services (type, port and named ports, url, dependencies, autostart, status), groups, tasks and profiles |
 | `status` | the state of every service, with pid, uptime, health, last error and memory |
 | `logs` | recent output of some services or all, oldest first; `grep` searches further back |
 | `start` | starts services or groups (none: the autostart ones) and waits until they are ready; starts orbit in the background if it is not running |
@@ -51,6 +51,15 @@ A task runs without a terminal: what would prompt for input fails instead of wai
 
 The server also tells the agent the same rules as the skill: the stack is yours, so it does not stop or restart
 what it was not asked to touch, and it does not change your profiles or plugins.
+
+### Agents in git worktrees
+
+An agent that works in its own [git worktree](configuration.md#git-worktrees), as most agents can, gets that
+worktree's own orbit: its `start` runs a copy of the stack next to yours, with
+its own containers and volumes, and never touches the services of your main worktree. For the copy to also get its
+own ports, give the services `port: auto`, or put the `auto` ports in a profile listed in `worktrees.profiles`: it is
+active from the first start, even when the agent is the one that starts it. `overview` tells the agent which ports
+its copy got.
 
 ## The skill
 

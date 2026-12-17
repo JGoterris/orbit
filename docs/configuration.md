@@ -386,6 +386,15 @@ orbit: its own daemon, state and logs, side by side with the main worktree's. or
 - The main worktree keeps the names it always had, so nothing that already runs there changes. The TUI header and
   `orbit projects` show which worktree a project is in (`⎇ feat-x`).
 
+Every container orbit creates is labelled with the folder of the project (`orbit.root`), and orbit never adopts,
+replaces or removes a container labelled for another folder. That also protects two clones of a repository that share
+a project name: the second one to start a `docker` service is told to give one of them another `name:`.
+
+What orbit does not run is not kept apart: copies that use the same `external` database, broker or cache share it
+(migrations of one branch reach the others, consumers take each other's messages), and so do caches outside the
+project (`~/.m2`, `~/.pnpm-store`…). Leave out of the copies what must not run twice with a profile in
+`worktrees.profiles` (below).
+
 Files git does not track (`.env`, `orbit.local.yaml`…) are not in a new worktree. `worktrees.copy` lists the ones
 orbit copies from the main worktree when they are missing, before it reads them:
 
@@ -422,8 +431,11 @@ profiles:
   `orbit validate` checks the names anyway. A profile is also where a copy can leave out what must not run twice
   (`autostart: false` on a queue consumer that would steal the main worktree's messages).
 - `setup` commands are run by the default shell (`sh`, or `cmd.exe` on Windows) in the folder of `orbit.yaml` of the
-  new copy, with `ORBIT_WORKTREE` (its name) and `ORBIT_WORKTREE_ROOT`. orbit does not interpolate them: `$VAR` is the
-  shell's.
+  new copy, on your terminal, with `ORBIT_WORKTREE` (its name) and `ORBIT_WORKTREE_ROOT` (that folder). The first one
+  that fails stops `add`.
+- `repos`, `copy` and `dir` are relative to `orbit.yaml`, and `repos` and `copy` must stay inside the project.
+- `worktrees` can only be set in `orbit.yaml` (not in `orbit.local.yaml` or a profile), and orbit does not interpolate
+  it: `$VAR` in `setup` is the shell's.
 
 ### `orbit worktree`
 
@@ -432,18 +444,38 @@ orbit worktree add feat-x                 # branch feat-x, in ../shop.wt/feat-x
 orbit worktree add fix --branch bug/123 --path ~/copies/fix
 orbit worktree ls                         # NAME, BRANCH, ORBIT (running / stopped), PATH
 orbit worktree rm feat-x                  # stops its orbit and removes its worktrees
+orbit worktree sync                       # (in a copy) bring over the worktrees.copy files it lacks
 ```
 
-`add` makes the worktree of the repository that holds `orbit.yaml` and then one of each `worktrees.repos`, all on
-the same branch, which is, for each repository: its local branch of that name, else origin's (tracked), else a new
-one from the first of `base` that exists (origin's first, after a `git fetch`; without `base`, origin's default
-branch). A fetch that fails (no network) is a warning. Then it copies `worktrees.copy` (only now that every folder is
-a worktree: copying `web/.env` first would create `web/` and keep git from making the worktree there) and runs
-`setup`. If a step fails it says what it had created, and undoes nothing.
+They work from the main worktree or from any copy: the copies are always made from, and listed against, the main
+worktree. A copy is named by its folder (what `ls` shows in NAME); `rm` also takes its path.
 
-`rm` stops the copy's orbit (`orbit down` there), then removes the worktrees of `repos` and the main one. It refuses,
-removing nothing, if any of them has uncommitted changes (the files `worktrees.copy` brought over do not count) or
-commits that are on no remote; `--force` removes them anyway. **Branches are never deleted.**
+`add` makes the worktree of the repository that holds `orbit.yaml` and then one of each `worktrees.repos`, all on
+the same branch (`--branch`, default: the name of the copy). For each repository that branch is:
+
+1. its local branch of that name, if there is one;
+2. else origin's (the new local branch tracks it);
+3. else a new branch from the first of `base` that exists, origin's before the local one. It does not track the base,
+   so a `git push` does not go to `develop`. If none of `base` exists, `add` fails. Without `base` it starts from
+   origin's default branch (`origin/HEAD`), or else from the current commit.
+
+Each repository is fetched from origin first; a fetch that fails (no network) is only a warning. Then `add` copies
+`worktrees.copy` (only now that every folder is a worktree: copying `web/.env` first would create `web/` and keep git
+from making the worktree there) and runs `setup`, and prints the `cd` to the new copy. The folder of the copy must not
+exist or be empty, and every entry of `repos` must be a repository, which is checked before anything is created. If a
+later step fails it says what it had created and undoes nothing: finish by hand, or `orbit worktree rm <name> --force`.
+
+`ls` lists the main worktree and every copy, with its branch (and the one of a nested repository that is on another
+branch), whether its orbit is running, and where its `orbit.yaml` is.
+
+`rm` stops the copy's orbit (`orbit down` there), then removes the worktrees of `repos` and the main one. Before that
+it checks all of them and refuses, removing and stopping nothing, if any has uncommitted changes (untracked files
+included; the ones `worktrees.copy` brought over do not count) or commits that are on no remote (ahead of its
+upstream, or on no remote branch at all; a repository without remotes is not checked). `--force` removes them anyway.
+**Branches are never deleted**, so committed work is never lost.
+
+`sync` copies the files of `worktrees.copy` the current copy lacks, without waiting for the next load. It never
+overwrites a file.
 
 ### Several repositories in one folder
 
@@ -470,9 +502,9 @@ workspace/              ← git repository: .gitignore + orbit.yaml
 and inside it worktrees of `backend` and `web`, all on `feat-x`. Inside a copy, orbit also waits to copy a file of
 `worktrees.copy` that lies in one of `repos` until that repository has its worktree there.
 
-Every container orbit creates is labelled with the folder of the project (`orbit.root`), and orbit never adopts,
-replaces or removes a container labelled for another folder. That also protects two clones of a repository that share
-a project name: the second one to start a `docker` service is told to give one of them another `name:`.
+`orbit.yaml` must be **committed** in the workspace repository: a worktree only has what its branch tracks, so a copy
+made from a branch without it has no `orbit.yaml` (`orbit worktree add` warns about it). Commit the changes to
+`orbit.yaml` there too, so that new copies get them.
 
 ## Healthchecks
 
