@@ -131,8 +131,8 @@ func TestReferenceErrors(t *testing.T) {
 	for _, tc := range []struct{ yaml, want string }{
 		{"services:\n  api: { cmd: 'x ${services.apu.port}' }", `services.api.cmd: reference to unknown service "apu" — did you mean "api"?`},
 		{"services:\n  api: { cmd: 'x ${services.w.port}' }\n  w: { cmd: w }", `service "w" has no port to refer to`},
-		{"services:\n  api: { cmd: 'x ${services.api.prot}', port: 1 }", `a service reference ends in .port or .url — did you mean .port?`},
-		{"services:\n  api: { cmd: 'x ${services.api}', port: 1 }", `a service reference ends in .port or .url`},
+		{"services:\n  api: { cmd: 'x ${services.api.prot}', port: 1 }", `a service reference ends in .port, .port.<name> or .url — did you mean .port?`},
+		{"services:\n  api: { cmd: 'x ${services.api}', port: 1 }", `a service reference ends in .port, .port.<name> or .url`},
 		{"services:\n  x: { type: external, health: 'tcp:db:5432', port: auto }", "`port: auto` needs a service orbit runs itself"},
 		{"services:\n  a: { cmd: a, port: 1, url: '${services.b.url}' }\n  b: { cmd: b, port: 2 }\n  c: { cmd: 'c ${services.a.url}' }", `the url of "a" can only refer to ports`},
 	} {

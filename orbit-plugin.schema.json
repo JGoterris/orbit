@@ -9,7 +9,7 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}$",
-      "not": { "enum": ["up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp"] },
+      "not": { "enum": ["up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp", "worktree"] },
       "description": "Lowercase letters, digits and dashes. It is also the command: `orbit <name> …`."
     },
     "version": { "type": "string", "minLength": 1, "description": "Version of the plugin, shown by `orbit plugin ls`." },

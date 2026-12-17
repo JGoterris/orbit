@@ -14,6 +14,7 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 
 	"github.com/JGoterris/orbit/internal/graph"
+	"github.com/JGoterris/orbit/internal/platform"
 )
 
 var ConfigFilenames = []string{"orbit.yaml", "orbit.yml"}
@@ -334,16 +335,24 @@ func parseService(name string, raw any, root string, base *ServiceConfig, compos
 		ports = asStringList(rec.Get("ports"), path+".ports")
 	}
 	port := base.Port
+	var namedPorts []NamedPort
 	if rec.Has("port") {
 		rawPort := rec.Get("port")
-		if _, isBool := rawPort.(bool); isBool {
-			fail(fmt.Sprintf("invalid port %s", jsonOf(rawPort)), path+".port")
+		if m, ok := rawPort.(*Map); ok {
+			// several ports, by name: the first one is the main one
+			if m.Len() == 0 {
+				fail("`port` needs at least one named port, e.g. { http: auto, management: auto }", path+".port")
+			}
+			for _, pn := range m.Keys() {
+				if !PortNameRe.MatchString(pn) || pn == "port" || pn == "url" {
+					fail(fmt.Sprintf("invalid port name %s (letters, digits, - and _, starting with a letter; not port or url)", jsonOf(pn)), path+".port")
+				}
+				namedPorts = append(namedPorts, NamedPort{Name: pn, Port: parsePort(m.Get(pn), path+".port."+pn)})
+			}
+			port = namedPorts[0].Port
+		} else {
+			port = parsePort(rawPort, path+".port")
 		}
-		n := toNumber(rawPort)
-		if math.IsNaN(n) || n != math.Trunc(n) || n <= 0 || n > 65535 {
-			fail(fmt.Sprintf("invalid port %s", jsonOf(rawPort)), path+".port")
-		}
-		port = int(n)
 	} else if port == 0 {
 		for _, p := range ports {
 			if hp := hostPortOf(p); hp != 0 {
@@ -384,6 +393,7 @@ func parseService(name string, raw any, root string, base *ServiceConfig, compos
 		Env:            map[string]string{},
 		EnvFiles:       parseEnvFileRefs(rec.Get("env_file"), path+".env_file", root),
 		Port:           port,
+		NamedPorts:     namedPorts,
 		URL:            strOr(rec.Get("url"), path+".url", base.URL),
 		ReadyWhen:      base.ReadyWhen,
 		Oneshot:        oneshot,
@@ -497,6 +507,18 @@ func parseService(name string, raw any, root string, base *ServiceConfig, compos
 		fail("a compose service needs a compose file (set top-level `compose:`)", path)
 	}
 	return svc
+}
+
+// parsePort reads a port number; `auto` was replaced by the chosen port before (portRefs).
+func parsePort(raw any, path string) int {
+	if _, isBool := raw.(bool); isBool {
+		fail(fmt.Sprintf("invalid port %s", jsonOf(raw)), path)
+	}
+	n := toNumber(raw)
+	if math.IsNaN(n) || n != math.Trunc(n) || n <= 0 || n > 65535 {
+		fail(fmt.Sprintf("invalid port %s", jsonOf(raw)), path)
+	}
+	return int(n)
 }
 
 func orInt(v, fallback int64) int64 {
@@ -686,10 +708,10 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	base := readYAMLDoc(file)
 	// in a linked worktree, bring over the untracked files it lacks (.env, orbit.local.yaml…) before reading them
 	wt := DetectWorktree(root)
-	if !opts.ReadOnly {
-		if patterns := worktreeCopyPatterns(base); wt != nil && wt.MainRoot != "" && len(patterns) > 0 {
-			wt.Copied = copyFromMain(patterns, wt.MainRoot, root)
-		}
+	var wtSettings *WorktreeSettings
+	opts.check(func() { wtSettings = parseWorktreeSettings(base) })
+	if !opts.ReadOnly && wt != nil && wt.MainRoot != "" {
+		wt.Copied = wtSettings.CopyWorktreeFiles(wt.MainRoot, root)
 	}
 	vars := map[string]string{}
 	if data, rerr := os.ReadFile(filepath.Join(root, ".env")); rerr == nil {
@@ -733,7 +755,12 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	if projectName == "" {
 		projectName = defaultProjectName(root)
 	}
-	active := activeProfiles(opts, env, root, projectName, declared, profileSrc)
+	var wtProfiles []string
+	opts.check(func() { wtProfiles = worktreeProfiles(base, declared) })
+	if wt == nil {
+		wtProfiles = nil
+	}
+	active := activeProfiles(opts, env, root, projectName, declared, profileSrc, wtProfiles)
 	layers := &overlays{doc: mergeDoc(base, NewMap()), removed: map[string]string{}}
 	layers.doc.Delete("profiles")
 	layers.doc.Delete("default_profiles")
@@ -746,7 +773,15 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 		localBody.Delete("default_profiles")
 		layers.lay(localBody, filepath.Base(local))
 	}
-	doc := Interpolate(layers.doc, vars).(*Map)
+	var warnings []string
+	warn := func(msg string) {
+		if !slices.Contains(warnings, msg) {
+			warnings = append(warnings, msg)
+		}
+	}
+	doc := interpolateWarn(layers.doc, vars, func(name, path string) {
+		warn(fmt.Sprintf("%s: ${%s} is not set, so it is empty (write $${%s} if it is a shell variable, or ${%s:-} if empty is fine)", path, name, name, name))
+	}).(*Map)
 
 	// compose: <file> | [files] | false. When omitted, a compose file next to orbit.yaml is imported.
 	var composeFiles []string
@@ -791,12 +826,12 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	}
 
 	c := &OrbitConfig{Root: root, File: file, LocalFile: local, Services: map[string]*ServiceConfig{}, Groups: map[string][]string{}, Tasks: map[string]*TaskConfig{},
-		Profiles: orEmpty(active), AvailableProfiles: declared.info, Worktree: wt}
+		Profiles: orEmpty(active), AvailableProfiles: declared.info, Worktree: wt, Worktrees: wtSettings}
 	c.Name, _ = asString(doc.Get("name"), "name")
 	if c.Name == "" {
 		c.Name = defaultProjectName(root)
 	}
-	autoPorts := portRefs(doc, imported, importedOrder, layers.removed, root, c.Name, opts.ReadOnly, opts.AutoPorts, opts.check)
+	autoPorts := portRefs(doc, imported, importedOrder, layers.removed, root, c.Name, opts.ReadOnly, opts.AutoPorts, opts.check, warn)
 	pluginTypesFn := opts.PluginTypes
 	if pluginTypesFn == nil {
 		pluginTypesFn = PluginTypes
@@ -822,11 +857,17 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 				fail(fmt.Sprintf("invalid service name %s", jsonOf(name)), "services")
 			}
 			svc := parseService(name, rawServices.Get(name), root, imported[name], composeFirst, pluginTypes)
-			if autoPorts[name] {
+			anyAuto := autoPorts[name]
+			for i, np := range svc.NamedPorts {
+				if autoPorts[portKey(name, np.Name)] {
+					svc.NamedPorts[i].Auto, anyAuto = true, true
+				}
+			}
+			if anyAuto {
 				if svc.Type == TypeCompose || svc.Type == TypeExternal {
 					fail(fmt.Sprintf("`port: auto` needs a service orbit runs itself (a %s service publishes the ports it was given)", svc.Type), "services."+name+".port")
 				}
-				svc.AutoPort = true
+				svc.AutoPort = autoPorts[name] || len(svc.NamedPorts) > 0 && svc.NamedPorts[0].Auto
 			}
 			c.Services[name] = svc
 		})
@@ -878,11 +919,21 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 			if c.Services[g] != nil {
 				fail(fmt.Sprintf("a group cannot have the name of a service (%q)", g), "groups."+g)
 			}
-			members := orEmpty(asStringList(groups.Get(g), "groups."+g))
-			for _, m := range members {
-				if c.Services[m] == nil {
+			listed := asStringList(groups.Get(g), "groups."+g)
+			members := []string{}
+			for _, m := range listed {
+				if c.Services[m] != nil {
+					members = append(members, m)
+					continue
+				}
+				// a profile (or orbit.local.yaml) that removes a service takes it out of the groups too
+				if layers.removed[m] == "" {
 					fail(fmt.Sprintf("unknown service %q", m), "groups."+g)
 				}
+			}
+			if len(members) == 0 && len(listed) > 0 {
+				// every member was removed: so is the group
+				return
 			}
 			c.Groups[g] = members
 			c.GroupOrder = append(c.GroupOrder, g)
@@ -910,6 +961,7 @@ func LoadConfig(opts LoadOptions) (cfg *OrbitConfig, err error) {
 	}
 
 	validateGraph(c, layers.removed, opts.check)
+	c.Warnings = warnings
 	return c, nil
 }
 
@@ -925,6 +977,9 @@ func (c *OrbitConfig) addTask(name string, t *TaskConfig, globalEnv map[string]s
 	t.Env = merged
 	if t.Shell == "" {
 		t.Shell = globalShell
+	}
+	if t.PositionalArgs && t.Shell != "" && !platform.PosixShell(t.Shell, false) {
+		fail(fmt.Sprintf("`args: positional` needs a POSIX shell (sh, bash, zsh…), not %s", t.Shell), "tasks."+name+".args")
 	}
 	t.EnvFiles = append(slices.Clone(globalEnvFiles), t.EnvFiles...)
 	if missing := MissingEnvFiles(t.EnvFiles); len(missing) > 0 {

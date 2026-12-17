@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -174,6 +175,8 @@ type Validation struct {
 	LocalFile string
 	Config    *OrbitConfig
 	Errors    []string
+	// Warnings are what the project's own load and each profile on its own found suspicious, without failing
+	Warnings []string
 }
 
 // ValidateFile loads the file with the real loader (which decides what is valid) and, on top of that, reports the
@@ -192,6 +195,9 @@ func ValidateFile(opts LoadOptions) Validation {
 		v.Errors = append(v.Errors, err.Error())
 	}
 	v.Config = cfg
+	if cfg != nil {
+		v.Warnings = append(v.Warnings, cfg.Warnings...)
+	}
 	// with errors above, each profile would only repeat them
 	if cfg != nil && len(errs) == 0 {
 		// a profile that is not active is not evaluated by the load above: try each one on its own
@@ -199,8 +205,15 @@ func ValidateFile(opts LoadOptions) Validation {
 			alone := opts
 			alone.ReadOnly = true
 			alone.Profiles, alone.ProfilesSet = []string{p.Name}, true
-			if _, perr := LoadConfig(alone); perr != nil {
+			pc, perr := LoadConfig(alone)
+			if perr != nil {
 				v.Errors = append(v.Errors, fmt.Sprintf("profile %s: %v", p.Name, perr))
+				continue
+			}
+			for _, w := range pc.Warnings {
+				if !slices.Contains(cfg.Warnings, w) {
+					v.Warnings = append(v.Warnings, fmt.Sprintf("profile %s: %s", p.Name, w))
+				}
 			}
 		}
 	}

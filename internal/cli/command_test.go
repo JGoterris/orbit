@@ -105,12 +105,23 @@ func TestParseUsageErrors(t *testing.T) {
 		{[]string{"graph", "extra"}, `unexpected argument "extra"`},
 		{[]string{"validate", "a", "b"}, `unexpected argument "b"`},
 		{[]string{"/definitely/not/a/dir"}, `unknown command or directory "/definitely/not/a/dir"`},
+		{[]string{"worktree"}, "usage: orbit worktree add <name>"},
+		{[]string{"worktree", "add", "a", "b"}, `unexpected argument "b"`},
+		{[]string{"up", "--branch", "x"}, "--branch and --path work with `orbit worktree add`"},
+		{[]string{"worktree", "rm", "a", "--path", "x"}, "--branch and --path work with `orbit worktree add`"},
 	} {
 		_, err := Parse(tc.args)
 		var ue *UsageError
 		if !errors.As(err, &ue) || !strings.Contains(ue.Msg, tc.want) {
 			t.Errorf("Parse(%v) error = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestParseWorktree(t *testing.T) {
+	inv, err := Parse([]string{"worktree", "add", "feat-x", "-b", "feature/x", "--path", "../copy"})
+	if err != nil || inv.Sub != "worktree" || strings.Join(inv.Rest, " ") != "add feat-x" || inv.Options.Branch != "feature/x" || inv.Options.Path != "../copy" {
+		t.Fatalf("%+v, %v", inv, err)
 	}
 }
 

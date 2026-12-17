@@ -29,6 +29,12 @@ orbit down --all     # stops every running orbit and the leftovers of the rememb
 orbit graph          # prints the dependency graph
 orbit ls             # lists services (and tasks, and profiles)
 orbit run [task] [-- args]   # runs a task of orbit.yaml on this terminal (no task: lists them)
+orbit worktree add <name> [--branch b] [--path p]   # a copy of the project in a new git worktree, nested repos
+                     # included (see Git worktrees in configuration); then worktrees.copy and worktrees.setup
+orbit worktree ls    # the copies of the project, their branch and whether their orbit runs
+orbit worktree rm <name> [--force]   # stops a copy and removes its worktrees; refuses with uncommitted or
+                     # unpushed work unless --force; never deletes branches
+orbit worktree sync  # brings over the worktrees.copy files the current worktree lacks, now
 orbit logs [svc|group…] [-f] [-n 200] [--grep re] [--since 10m] [--json]
                      # prints recent logs without the TUI (works while orbit is open or closed: open, the
                      # streams come interleaved; closed, from the log files, stdout first and then stderr);

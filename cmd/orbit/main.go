@@ -192,6 +192,16 @@ func run(args []string) int {
 		return cli.RunInit(dir, inv.Options.Force)
 	case "validate":
 		return cli.RunValidate(opts)
+	case "worktree":
+		// worktrees.copy is up to `orbit worktree add` and `sync`, not to the load
+		wtOpts := opts
+		wtOpts.ReadOnly = true
+		cfg, err := config.LoadConfig(wtOpts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s %v\n", red, err)
+			return 1
+		}
+		return cli.RunWorktree(cfg, inv.Rest, inv.Options)
 	case "graph":
 		if cfg, ok := load(); ok {
 			return cli.RunGraph(cfg)
@@ -302,9 +312,10 @@ func run(args []string) int {
 	return 1
 }
 
-// noteCopied tells on stderr what `worktrees.copy` brought over from the main worktree, so it is never a surprise.
+// noteCopied tells on stderr what `worktrees.copy` brought over from the main worktree, so it is never a surprise,
+// and what the load warned about (`orbit validate` lists the warnings too).
 func noteCopied(cfg *config.OrbitConfig) {
-	if notice := cfg.CopiedNotice(); notice != "" {
+	for _, notice := range cfg.LoadNotices() {
 		fmt.Fprintln(os.Stderr, "orbit: "+notice)
 	}
 }

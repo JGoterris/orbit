@@ -215,7 +215,7 @@ func TestWorktreeCopyRejectsSymlinksAndReadOnlySkipsCopy(t *testing.T) {
 	os.WriteFile(filepath.Join(mainRoot, "sub", "a.env"), []byte("SUB=1\n"), 0o600)
 	os.Symlink(filepath.Dir(outside), filepath.Join(wtRoot, "sub"))
 
-	copied := copyFromMain([]string{".env", "link.env", "sub/a.env"}, mainRoot, wtRoot)
+	copied := copyFromMain([]string{".env", "link.env", "sub/a.env"}, nil, mainRoot, wtRoot)
 	if !slices.Equal(copied, []string{".env"}) {
 		t.Fatalf("copied = %v, want only [.env]", copied)
 	}
@@ -265,5 +265,63 @@ func TestLocalYAMLProfilesAndRejectsWorktreesAndBadNames(t *testing.T) {
 	}
 	if !IsSecretEnv("AUTH_HEADER", "Bearer xyz") || !IsSecretEnv("JWT", "abc") {
 		t.Error("expected AUTH_HEADER and JWT to be secret")
+	}
+}
+
+func TestWorktreeProfilesStartActiveInLinkedWorktrees(t *testing.T) {
+	mainTop, wtTop := fakeWorktree(t, "feat-x")
+	yaml := `name: shop
+default_profiles: [light]
+worktrees:
+  profiles: [worktree]
+services:
+  api: { cmd: api, port: 8080 }
+profiles:
+  light: { services: { api: { description: light } } }
+  worktree: { services: { api: { port: auto } } }
+  other: {}
+`
+	for _, top := range []string{mainTop, wtTop} {
+		write(t, filepath.Join(top, "orbit.yaml"), yaml)
+	}
+	load := func(dir string, edit func(*LoadOptions)) *OrbitConfig {
+		t.Helper()
+		opts := LoadOptions{Dir: dir, Env: noEnv, AutoPorts: func(_, _ string, wanted []string, _ map[int]bool) (map[string]int, error) {
+			out := map[string]int{}
+			for i, n := range wanted {
+				out[n] = 12000 + i
+			}
+			return out, nil
+		}}
+		if edit != nil {
+			edit(&opts)
+		}
+		c, err := LoadConfig(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := load(wtTop, nil); !slices.Equal(c.Profiles, []string{"light", "worktree"}) || !c.Services["api"].AutoPort {
+		t.Fatalf("linked worktree: profiles = %v, api = %+v", c.Profiles, c.Services["api"])
+	}
+	if c := load(mainTop, nil); !slices.Equal(c.Profiles, []string{"light"}) || c.Services["api"].Port != 8080 {
+		t.Fatalf("main worktree: profiles = %v", c.Profiles)
+	}
+	// what the user chose still wins
+	if c := load(wtTop, func(o *LoadOptions) { o.Profiles, o.ProfilesSet = []string{"other"}, true }); !slices.Equal(c.Profiles, []string{"other"}) {
+		t.Fatalf("--profile: %v", c.Profiles)
+	}
+	if c := load(wtTop, func(o *LoadOptions) {
+		o.SavedProfiles = func(string, string) ([]string, bool) { return []string{"worktree", "other"}, true }
+	}); !slices.Equal(c.Profiles, []string{"worktree", "other"}) {
+		t.Fatalf("saved: %v", c.Profiles)
+	}
+
+	// an unknown name is an error wherever the project is
+	write(t, filepath.Join(mainTop, "orbit.yaml"), strings.Replace(yaml, "profiles: [worktree]", "profiles: [wortkree]", 1))
+	_, err := LoadConfig(LoadOptions{Dir: mainTop, Env: noEnv})
+	if err == nil || !strings.Contains(err.Error(), "worktrees.profiles[0]") || !strings.Contains(err.Error(), `did you mean "worktree"`) {
+		t.Fatalf("err = %v", err)
 	}
 }

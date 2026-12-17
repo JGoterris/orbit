@@ -60,9 +60,9 @@ func parseProfiles(doc *Map) *profiles {
 }
 
 // activeProfiles decides which profiles apply: --profile, then ORBIT_PROFILES, then what the project had selected
-// last time, then `default_profiles`. A name nobody declared is a mistake, except in the saved selection: a profile
-// that was deleted since must not keep the project from opening.
-func activeProfiles(opts LoadOptions, env map[string]string, root, name string, avail *profiles, doc *Map) []string {
+// last time, then `default_profiles` plus, in a linked worktree, `worktrees.profiles`. A name nobody declared is a
+// mistake, except in the saved selection: a profile that was deleted since must not keep the project from opening.
+func activeProfiles(opts LoadOptions, env map[string]string, root, name string, avail *profiles, doc *Map, worktree []string) []string {
 	pick := func(list []string, where string, strict bool) []string {
 		var out []string
 		for _, n := range list {
@@ -91,7 +91,33 @@ func activeProfiles(opts LoadOptions, env map[string]string, root, name string, 
 			return pick(saved, "", false)
 		}
 	}
-	return pick(asStringList(doc.Get("default_profiles"), "default_profiles"), "default_profiles", true)
+	defaults := pick(asStringList(doc.Get("default_profiles"), "default_profiles"), "default_profiles", true)
+	for _, n := range worktree {
+		if !slices.Contains(defaults, n) {
+			defaults = append(defaults, n)
+		}
+	}
+	return defaults
+}
+
+// worktreeProfiles reads `worktrees: { profiles: [...] }`: the profiles a linked worktree starts with, on top of
+// `default_profiles`. They are checked wherever the project is, so a typo shows up in the main worktree too.
+func worktreeProfiles(doc *Map, avail *profiles) []string {
+	raw, ok := doc.Lookup("worktrees")
+	if !ok || raw == nil {
+		return nil
+	}
+	var out []string
+	for i, n := range asStringList(asRecord(raw, "worktrees").Get("profiles"), "worktrees.profiles") {
+		n = strings.TrimSpace(n)
+		if _, ok := avail.bodies[n]; !ok {
+			fail(unknownProfile(n, avail), fmt.Sprintf("worktrees.profiles[%d]", i))
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func unknownProfile(name string, avail *profiles) string {

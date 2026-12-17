@@ -7,7 +7,7 @@ import (
 )
 
 // Subcommands are the words that select a command; anything else in first position is the TUI's directory.
-var Subcommands = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp"}
+var Subcommands = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp", "worktree"}
 
 // Invocation is a parsed command line: which command, its arguments and the directory it works on.
 type Invocation struct {
@@ -65,6 +65,8 @@ func Parse(args []string) (Invocation, error) {
 		maxExtra = 1
 	case "mcp":
 		maxExtra = 2 // install <agent>
+	case "worktree":
+		maxExtra = 2 // add|rm <name>
 	}
 	if inv.Sub == "open" && len(rest) != 1 {
 		return inv, usagef("usage: orbit open <project name or path>")
@@ -79,6 +81,12 @@ func Parse(args []string) (Invocation, error) {
 	}
 	if opts.Reveal && inv.Sub != "env" {
 		return inv, usagef("--reveal works with `orbit env`")
+	}
+	if inv.Sub == "worktree" && len(rest) == 0 {
+		return inv, usagef("usage: orbit worktree add <name> [--branch <branch>] [--path <path>] | ls | rm <name> [--force] | sync")
+	}
+	if (opts.Branch != "" || opts.Path != "") && (inv.Sub != "worktree" || len(rest) == 0 || rest[0] != "add") {
+		return inv, usagef("--branch and --path work with `orbit worktree add`")
 	}
 	if maxExtra >= 0 && len(inv.Rest) > maxExtra {
 		return inv, usagef("unexpected argument %q", inv.Rest[maxExtra])

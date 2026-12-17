@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -215,7 +216,7 @@ func RunTUI(cfg *config.OrbitConfig, opts TUIOptions) int {
 	err := ui.Run(ui.Options{
 		Sup: first, OnQuit: quit,
 		Themes: themes, ThemeOrder: order, CustomThemes: customNames, InitialTheme: initial, ThemeErrors: themeErrors,
-		Notice:     cfg.CopiedNotice(),
+		Notice:     tuiNotice(cfg),
 		PluginKeys: userconfig.Read().Keys,
 		Relaunch:   relaunch, StartWithPicker: opts.Bare,
 		// without colours the splash is only noise
@@ -332,4 +333,21 @@ func joinSpace(parts []string) string {
 		out += p
 	}
 	return out
+}
+
+// tuiNotice is the toast the TUI opens with: what worktrees.copy brought over and, if the load warned about anything,
+// the first warning (`orbit validate` lists them all).
+func tuiNotice(cfg *config.OrbitConfig) string {
+	parts := []string{}
+	if n := cfg.CopiedNotice(); n != "" {
+		parts = append(parts, n)
+	}
+	switch len(cfg.Warnings) {
+	case 0:
+	case 1:
+		parts = append(parts, "⚠ "+cfg.Warnings[0])
+	default:
+		parts = append(parts, fmt.Sprintf("⚠ %s (+%d more: orbit validate)", cfg.Warnings[0], len(cfg.Warnings)-1))
+	}
+	return strings.Join(parts, " · ")
 }

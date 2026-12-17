@@ -93,15 +93,94 @@ func cloneSet(m map[int]bool) map[int]bool {
 	return out
 }
 
-// serviceRefRe matches `${services.<name>.<attr>}` and `${self.<attr>}`.
+// serviceRefRe matches `${services.<name>.<attr>}` and `${self.<attr>}`, with an optional `:-default`.
 var serviceRefRe = regexp.MustCompile(`\$\{(?:services|self)\.[^}]*\}`)
 
 // serviceRefAttrs are what a reference can ask a service for.
 var serviceRefAttrs = []string{"port", "url"}
 
-// portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in place. imported are the
-// services read from compose files. It returns the services whose port was chosen automatically.
-func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, removed map[string]string, root, project string, readOnly bool, picker func(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error), check func(func()) bool) map[string]bool {
+// refShape is what follows `services.` (or `self.`, with an empty service) in a reference, without its default:
+// <service>.port, <service>.port.<port name> or <service>.url. Service names may hold dots, so the attribute is the
+// last `.port` or `.url`.
+var refShape = regexp.MustCompile(`^(?:(.+)\.)?(port|url)(?:\.([A-Za-z][A-Za-z0-9_-]*))?$`)
+
+// PortNameRe is what the name of one of the ports of a service (`port: { http: auto, management: auto }`) may be.
+var PortNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// portRef is a parsed `${services.api.port.http:-8080}`.
+type portRef struct {
+	svc, attr, name string
+	def             string
+	hasDef          bool
+}
+
+func (r portRef) String() string {
+	s := "${services." + r.svc + "." + r.attr
+	if r.name != "" {
+		s += "." + r.name
+	}
+	return s + "}"
+}
+
+// parseRef reads a reference. self is the service whose definition holds it, "" outside of one. ok is false when it
+// does not have the shape of one; svc and attr then hold the best guess, for the error.
+func parseRef(ref, self, path string) (r portRef, ok bool) {
+	inner := strings.TrimSuffix(strings.TrimPrefix(ref, "${"), "}")
+	isSelf := strings.HasPrefix(inner, "self.")
+	if isSelf {
+		inner = strings.TrimPrefix(inner, "self.")
+	} else {
+		inner = strings.TrimPrefix(inner, "services.")
+	}
+	// the default starts at the first `:-` that leaves a reference before it (a default may hold dots, colons…)
+	body := inner
+	for i := 0; ; {
+		j := strings.Index(inner[i:], ":-")
+		if j == -1 {
+			break
+		}
+		if refShape.MatchString(inner[:i+j]) {
+			body, r.def, r.hasDef = inner[:i+j], inner[i+j+2:], true
+			break
+		}
+		i += j + 2
+	}
+	m := refShape.FindStringSubmatch(body)
+	if m == nil || isSelf != (m[1] == "") {
+		r.attr = body
+		if i := strings.LastIndex(body, "."); i != -1 && !isSelf {
+			r.svc, r.attr = body[:i], body[i+1:]
+		}
+		if isSelf {
+			r.svc = self
+		}
+		return r, false
+	}
+	r.svc, r.attr, r.name = m[1], m[2], m[3]
+	if isSelf {
+		if self == "" {
+			fail(ref+" only works inside a service: use ${services.<name>."+body+"}", path)
+		}
+		r.svc = self
+	}
+	return r, true
+}
+
+// portKey is how a port chosen by `port: auto` is remembered (ports.json): the service, and the name of the port for
+// one of several. A service name cannot hold a slash, so the two never clash.
+func portKey(svc, name string) string {
+	if name == "" {
+		return svc
+	}
+	return svc + "/" + name
+}
+
+// PortKey is portKey for callers outside the package.
+func PortKey(svc, name string) string { return portKey(svc, name) }
+
+// portRefs resolves `port: auto` and the `${services.<name>.<attr>}` (and `${self.<attr>}`) references of doc, in
+// place. imported are the services read from compose files. It returns the ports chosen automatically, by portKey.
+func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []string, removed map[string]string, root, project string, readOnly bool, picker func(root, project string, wanted []string, reserved map[int]bool) (map[string]int, error), check func(func()) bool, warn func(string)) map[string]bool {
 	raw := asRecord(doc.Get("services"), "services")
 	names := slices.Clone(raw.Keys())
 	for _, n := range importedOrder {
@@ -110,26 +189,52 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 		}
 	}
 
-	// the port of every service, as parseService will read it
+	validPort := func(v any) int {
+		if _, isBool := v.(bool); isBool {
+			return 0
+		}
+		if n := toNumber(v); !math.IsNaN(n) && n == math.Trunc(n) && n > 0 && n <= 65535 {
+			return int(n)
+		}
+		return 0
+	}
+	isAuto := func(v any) bool {
+		s, ok := v.(string)
+		return ok && strings.TrimSpace(s) == "auto"
+	}
+
+	// the port of every service, as parseService will read it, and its named ports (`port: { http: …, … }`)
 	ports := map[string]int{}
+	named := map[string]map[string]int{}
+	namedOrder := map[string][]string{}
 	auto := map[string]bool{}
 	var wanted []string
 	reserved := map[int]bool{}
 	for _, name := range names {
 		rec, _ := raw.Get(name).(*Map)
 		if rec != nil && rec.Has("port") {
-			v := rec.Get("port")
-			if s, ok := v.(string); ok && strings.TrimSpace(s) == "auto" {
-				auto[name] = true
-				wanted = append(wanted, name)
-				continue
-			}
-			if _, isBool := v.(bool); !isBool {
-				if n := toNumber(v); !math.IsNaN(n) && n == math.Trunc(n) && n > 0 && n <= 65535 {
-					ports[name] = int(n)
+			switch v := rec.Get("port").(type) {
+			case *Map:
+				named[name] = map[string]int{}
+				for _, pn := range v.Keys() {
+					namedOrder[name] = append(namedOrder[name], pn)
+					if isAuto(v.Get(pn)) {
+						auto[portKey(name, pn)] = true
+						wanted = append(wanted, portKey(name, pn))
+					} else if p := validPort(v.Get(pn)); p != 0 {
+						named[name][pn] = p
+						reserved[p] = true
+					}
+					// an invalid one is reported by parseService
+				}
+			default:
+				if isAuto(v) {
+					auto[name] = true
+					wanted = append(wanted, name)
+				} else if p := validPort(v); p != 0 {
+					ports[name] = p
 				}
 			}
-			// an invalid port is reported by parseService
 		} else if base := imported[name]; base != nil && base.Port != 0 {
 			ports[name] = base.Port
 		} else if rec != nil && rec.Has("ports") {
@@ -162,30 +267,79 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 			}
 			chosen, err := p(root, project, wanted, reserved)
 			if err != nil {
-				fail("port: auto: "+err.Error(), "services."+wanted[0]+".port")
+				svc, pn, _ := strings.Cut(wanted[0], "/")
+				at := "services." + svc + ".port"
+				if pn != "" {
+					at += "." + pn
+				}
+				fail("port: auto: "+err.Error(), at)
 			}
-			for _, name := range wanted {
-				ports[name] = chosen[name]
-				raw.Get(name).(*Map).Set("port", int64(chosen[name]))
+			for _, key := range wanted {
+				svc, pn, isNamed := strings.Cut(key, "/")
+				if isNamed {
+					named[svc][pn] = chosen[key]
+					raw.Get(svc).(*Map).Get("port").(*Map).Set(pn, int64(chosen[key]))
+				} else {
+					ports[svc] = chosen[key]
+					raw.Get(svc).(*Map).Set("port", int64(chosen[key]))
+				}
 			}
 		})
 	}
-
-	known := func(svc, path string) {
-		if slices.Contains(names, svc) {
-			return
+	// the main port of a service with several is the first one
+	for name, order := range namedOrder {
+		if len(order) > 0 {
+			ports[name] = named[name][order[0]]
 		}
-		msg := fmt.Sprintf("reference to unknown service %q", svc)
-		if sug := Suggest(svc, names); sug != "" {
+	}
+
+	// missing is what a reference to a service that is not there becomes: its default, or "" with a warning when a
+	// profile (or orbit.local.yaml) removed it, since the service that holds the reference may never use it
+	missing := func(r portRef, path string) (string, bool) {
+		if slices.Contains(names, r.svc) {
+			return "", false
+		}
+		if r.hasDef {
+			return r.def, true
+		}
+		if by := removed[r.svc]; by != "" {
+			attr := r.attr
+			if r.name != "" {
+				attr += "." + r.name
+			}
+			warn(fmt.Sprintf("%s: %s is empty because %s removed %q (give it a default: ${services.%s.%s:-…})", path, r, by, r.svc, r.svc, attr))
+			return "", true
+		}
+		msg := fmt.Sprintf("reference to unknown service %q", r.svc)
+		if sug := Suggest(r.svc, names); sug != "" {
 			msg += fmt.Sprintf(" — did you mean %q?", sug)
 		}
 		fail(msg, path)
+		return "", true
 	}
-	portOf := func(svc, path string) string {
-		known(svc, path)
-		p := ports[svc]
+	portOf := func(r portRef, path string) string {
+		if v, gone := missing(r, path); gone {
+			return v
+		}
+		if r.name != "" {
+			p, ok := named[r.svc][r.name]
+			if ok && p != 0 {
+				return strconv.Itoa(p)
+			}
+			if r.hasDef {
+				return r.def
+			}
+			if order := namedOrder[r.svc]; len(order) > 0 {
+				fail(fmt.Sprintf("service %q has no port named %q (its ports: %s)", r.svc, r.name, strings.Join(order, ", ")), path)
+			}
+			fail(fmt.Sprintf("service %q has a single port: refer to it as ${services.%s.port}", r.svc, r.svc), path)
+		}
+		p := ports[r.svc]
 		if p == 0 {
-			fail(fmt.Sprintf("service %q has no port to refer to (set `port:` on it, or `port: auto`)", svc), path)
+			if r.hasDef {
+				return r.def
+			}
+			fail(fmt.Sprintf("service %q has no port to refer to (set `port:` on it, or `port: auto`)", r.svc), path)
 		}
 		return strconv.Itoa(p)
 	}
@@ -199,18 +353,26 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 			urls[name] = base.URL
 		}
 	}
-	urlOf := func(svc, path string) string {
-		known(svc, path)
-		u := urls[svc]
+	urlOf := func(r portRef, path string) string {
+		if v, gone := missing(r, path); gone {
+			return v
+		}
+		if r.name != "" {
+			fail(fmt.Sprintf("%s: a url has no name; use http://localhost:${services.%s.port.%s}", r, r.svc, r.name), path)
+		}
+		u := urls[r.svc]
 		if u == "" {
-			return "http://localhost:" + portOf(svc, path)
+			if ports[r.svc] == 0 && r.hasDef {
+				return r.def
+			}
+			return "http://localhost:" + portOf(portRef{svc: r.svc, attr: "port"}, path)
 		}
 		return serviceRefRe.ReplaceAllStringFunc(u, func(ref string) string {
-			target, attr := splitRef(ref, svc, path)
-			if attr != "port" {
-				fail(fmt.Sprintf("the url of %q can only refer to ports, not to %s", svc, ref), path)
+			inner, ok := parseRef(ref, r.svc, path)
+			if !ok || inner.attr != "port" {
+				fail(fmt.Sprintf("the url of %q can only refer to ports, not to %s", r.svc, ref), path)
 			}
-			return portOf(target, path)
+			return portOf(inner, path)
 		})
 	}
 
@@ -225,15 +387,15 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 			out := x
 			check(func() {
 				out = serviceRefRe.ReplaceAllStringFunc(x, func(ref string) string {
-					svc, attr := splitRef(ref, self, path)
-					switch attr {
-					case "port":
-						return portOf(svc, path)
-					case "url":
-						return urlOf(svc, path)
+					r, ok := parseRef(ref, self, path)
+					switch {
+					case ok && r.attr == "port":
+						return portOf(r, path)
+					case ok && r.attr == "url":
+						return urlOf(r, path)
 					}
-					msg := fmt.Sprintf("%s: a service reference ends in .port or .url", ref)
-					if sug := Suggest(attr, serviceRefAttrs); sug != "" {
+					msg := fmt.Sprintf("%s: a service reference ends in .port, .port.<name> or .url", ref)
+					if sug := Suggest(r.attr, serviceRefAttrs); sug != "" {
 						msg += fmt.Sprintf(" — did you mean .%s?", sug)
 					}
 					fail(msg, path)
@@ -262,21 +424,4 @@ func portRefs(doc *Map, imported map[string]*ServiceConfig, importedOrder []stri
 	}
 	resolve(doc, "", "")
 	return auto
-}
-
-// splitRef cuts `${services.web-app.port}` into the service and what is asked of it. Service names may hold dots, so
-// the attribute is what follows the last one. `${self.port}` is the service self, which is "" outside of a service.
-func splitRef(ref, self, path string) (svc, attr string) {
-	if inner, ok := strings.CutPrefix(ref, "${self."); ok {
-		if self == "" {
-			fail(ref+" only works inside a service: use ${services.<name>."+strings.TrimSuffix(inner, "}")+"}", path)
-		}
-		return self, strings.TrimSuffix(inner, "}")
-	}
-	inner := strings.TrimSuffix(strings.TrimPrefix(ref, "${services."), "}")
-	i := strings.LastIndex(inner, ".")
-	if i == -1 {
-		return inner, ""
-	}
-	return inner[:i], inner[i+1:]
 }

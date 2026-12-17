@@ -22,6 +22,12 @@ usage
   orbit env <svc>            the environment variables of a service (secrets masked; --reveal, --json)
   orbit browse <svc>         open the url (or http://localhost:<port>) of a service in the browser
   orbit run [task] [-- args] run a task of orbit.yaml (no task: list them); args go to the task
+  orbit worktree add <name>  make a copy of the project in a new git worktree (and one of each worktrees.repos, on
+                             the same branch), then run worktrees.copy and worktrees.setup (--branch, --path)
+  orbit worktree ls          list the copies of the project, their branch and whether their orbit runs
+  orbit worktree rm <name>   stop a copy and remove its worktrees, refusing if they have uncommitted or unpushed
+                             work (--force); branches are kept
+  orbit worktree sync        bring over now the worktrees.copy files the current worktree lacks
   orbit mcp                  serve the project to an AI agent over MCP (stdin/stdout): overview, status, logs,
                              start, stop, restart, run_task and reload
   orbit mcp install <agent>  add orbit to the MCP servers of claude, codex, gemini, cursor, vscode or opencode
@@ -53,6 +59,9 @@ options
       --idle <min>           (daemon) quit after this many minutes with nothing running and nobody connected
       --check                (update) only say whether there is a newer version (exit code 1 if so)
   -y, --yes                  (plugin) do not ask before installing or upgrading
+  -b, --branch <name>        (worktree add) branch of the copy (default: its name)
+      --path <dir>           (worktree add) folder of the copy (default: ../<repository>.wt/<name>)
+      --force                (worktree rm) remove it even with uncommitted or unpushed work
   -V, --version              show the version
   -h, --help                 show this help
 `

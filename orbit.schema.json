@@ -20,7 +20,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "copy": { "$ref": "#/definitions/stringList", "description": "Untracked files (paths or globs, relative to orbit.yaml) to copy from the main worktree when the worktree lacks them, e.g. [.env, orbit.local.yaml, \"**/.env\"]. Existing files are never overwritten." }
+            "copy": { "$ref": "#/definitions/stringList", "description": "Untracked files (paths or globs, relative to orbit.yaml) to copy from the main worktree when the worktree lacks them, e.g. [.env, orbit.local.yaml, \"**/.env\"]. Existing files are never overwritten." },
+            "profiles": { "$ref": "#/definitions/stringList", "description": "Profiles active by default in a linked worktree, on top of default_profiles (--profile, ORBIT_PROFILES and the saved selection still win). E.g. one that sets `port: auto`." },
+            "repos": { "$ref": "#/definitions/stringList", "description": "Nested git repositories (folders relative to orbit.yaml) that `orbit worktree add` also gives a worktree, on the same branch." },
+            "base": { "$ref": "#/definitions/stringList", "description": "Branches a new branch of `orbit worktree add` starts from: the first one that exists (on origin, else locally). Default: origin's default branch, else the current HEAD." },
+            "setup": { "$ref": "#/definitions/stringList", "description": "Commands `orbit worktree add` runs in the new copy, in order, once its worktrees exist and worktrees.copy is done, e.g. `cd web && pnpm install --frozen-lockfile`." },
+            "dir": { "type": "string", "description": "Folder (relative to orbit.yaml) where `orbit worktree add <name>` puts the copies. Default: ../<repository folder>.wt next to the repository." }
           }
         }
       ]
@@ -214,7 +219,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "cmd": { "type": "string", "description": "Command to run, through the shell. `orbit run <task> -- args` appends the arguments." },
+            "cmd": { "type": "string", "description": "Command to run, through the shell. `orbit run <task> -- args` appends the arguments (see `args`)." },
+            "args": { "enum": ["append", "positional"], "description": "What `orbit run <task> -- a b` does with a b. append (default): adds them to the end of cmd. positional: passes them to the script as $1, $2… ($@), for multi-line scripts (needs a POSIX shell)." },
             "command": { "type": "string", "description": "Alias of cmd." },
             "description": { "type": "string", "description": "Shown by `orbit run` and in the command palette." },
             "cwd": { "type": "string", "description": "Working directory (default: the project root)." },
@@ -258,8 +264,18 @@
             "depends_on": { "$ref": "#/definitions/stringList", "description": "Services that must be ready before this one starts." },
             "dependsOn": { "$ref": "#/definitions/stringList", "description": "Alias of `depends_on`." },
             "port": {
-              "description": "Main host port: occupied-port check, default TCP health, and the `o` key. `auto`: orbit picks a free one, remembers it and moves it if another program takes it. Other services refer to it as ${services.<name>.port}, the service itself as ${self.port}.",
-              "anyOf": [{ "type": "number" }, { "const": "auto" }, { "type": "string" }]
+              "description": "Main host port: occupied-port check, default TCP health, and the `o` key. `auto`: orbit picks a free one, remembers it and moves it if another program takes it. Other services refer to it as ${services.<name>.port}, the service itself as ${self.port}. A mapping gives the service several named ports, e.g. { http: auto, management: auto }: each is ${self.port.<name>} / ${services.<name>.port.<name>}, and the first one is the main port.",
+              "anyOf": [
+                { "type": "number" },
+                { "const": "auto" },
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$", "not": { "enum": ["port", "url"] } },
+                  "additionalProperties": { "anyOf": [{ "type": "number" }, { "const": "auto" }, { "type": "string" }] }
+                }
+              ]
             },
             "url": { "type": "string", "description": "What the `o` key opens." },
             "health": { "$ref": "#/definitions/health" },

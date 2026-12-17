@@ -103,6 +103,22 @@ func (c *OrbitConfig) CopiedNotice() string {
 	return "copied " + strings.Join(c.Worktree.Copied, ", ") + " from the main worktree (worktrees.copy)"
 }
 
+// LoadNotices are what a load has to tell the user without failing: what `worktrees.copy` brought over, and the
+// warnings. Each one is a line.
+func (c *OrbitConfig) LoadNotices() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	if n := c.CopiedNotice(); n != "" {
+		out = append(out, n)
+	}
+	for _, w := range c.Warnings {
+		out = append(out, "warning: "+w)
+	}
+	return out
+}
+
 // Scope is the name orbit gives the things of this copy of the project that live outside its folder (containers,
 // compose projects, named volumes): the project's name, with the worktree's in a linked worktree.
 func (c *OrbitConfig) Scope() string {
@@ -122,37 +138,99 @@ func withInstance(name, instance string) string {
 	return name + "-" + instance
 }
 
-// worktreeCopyPatterns reads `worktrees: { copy: [...] }`: paths or globs relative to orbit.yaml, which must stay
-// inside the project.
-func worktreeCopyPatterns(doc *Map) []string {
+// WorktreeSettings is the `worktrees:` section of orbit.yaml: how a copy of the project in a linked worktree is made
+// (`orbit worktree add`) and set up. Paths are relative to orbit.yaml.
+type WorktreeSettings struct {
+	// Copy are the untracked files brought over from the main worktree when missing (paths or globs)
+	Copy []string `json:"copy,omitempty"`
+	// Profiles are active by default in a linked worktree
+	Profiles []string `json:"profiles,omitempty"`
+	// Repos are nested git repositories that get a worktree of their own, on the same branch
+	Repos []string `json:"repos,omitempty"`
+	// Base are the branches a new branch starts from: the first one that exists
+	Base []string `json:"base,omitempty"`
+	// Setup are commands run, in order, in a new copy once it is complete
+	Setup []string `json:"setup,omitempty"`
+	// Dir is where `orbit worktree add` puts the copies, "" for the default (../<repo>.wt)
+	Dir string `json:"dir,omitempty"`
+}
+
+// projectPath checks that p, from orbit.yaml at path, is a path inside the project, and returns it cleaned and with
+// forward slashes.
+func projectPath(p, path string) string {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(p, "./")))
+	// rooted (/x, \x) and drive (C:x) paths are absolute enough on Windows, whatever filepath.IsAbs says there
+	rooted := strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || len(p) >= 2 && p[1] == ':'
+	// orbit.yaml is shared across systems: a backslash climbs out on Windows, so it does everywhere
+	slashed := slashpath.Clean(strings.ReplaceAll(p, `\`, "/"))
+	up := func(c string) bool { return c == ".." || strings.HasPrefix(c, "../") }
+	if strings.TrimSpace(p) == "" || filepath.IsAbs(p) || rooted || up(clean) || up(slashed) {
+		fail(fmt.Sprintf("%s must be a path inside the project", jsonOf(p)), path)
+	}
+	return clean
+}
+
+// parseWorktreeSettings reads `worktrees:` (orbit.yaml only, not interpolated: setup commands are the shell's).
+// Profile names are checked by worktreeProfiles.
+func parseWorktreeSettings(doc *Map) *WorktreeSettings {
 	raw, ok := doc.Lookup("worktrees")
 	if !ok || raw == nil {
 		return nil
 	}
 	rec := asRecord(raw, "worktrees")
-	patterns := asStringList(rec.Get("copy"), "worktrees.copy")
-	for i, p := range patterns {
+	w := &WorktreeSettings{
+		Copy:     asStringList(rec.Get("copy"), "worktrees.copy"),
+		Profiles: asStringList(rec.Get("profiles"), "worktrees.profiles"),
+		Repos:    asStringList(rec.Get("repos"), "worktrees.repos"),
+		Base:     asStringList(rec.Get("base"), "worktrees.base"),
+		Setup:    asStringList(rec.Get("setup"), "worktrees.setup"),
+	}
+	for i, p := range w.Copy {
 		path := fmt.Sprintf("worktrees.copy[%d]", i)
-		clean := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(p, "./")))
-		// rooted (/x, \x) and drive (C:x) paths are absolute enough on Windows, whatever filepath.IsAbs says there
-		rooted := strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || len(p) >= 2 && p[1] == ':'
-		// orbit.yaml is shared across systems: a backslash climbs out on Windows, so it does everywhere
-		slashed := slashpath.Clean(strings.ReplaceAll(p, `\`, "/"))
-		up := func(c string) bool { return c == ".." || strings.HasPrefix(c, "../") }
-		if strings.TrimSpace(p) == "" || filepath.IsAbs(p) || rooted || up(clean) || up(slashed) {
-			fail(fmt.Sprintf("%s must be a path inside the project", jsonOf(p)), path)
-		}
-		if !doublestar.ValidatePattern(clean) {
+		w.Copy[i] = projectPath(p, path)
+		if !doublestar.ValidatePattern(w.Copy[i]) {
 			fail(fmt.Sprintf("invalid glob %s", jsonOf(p)), path)
 		}
-		patterns[i] = clean
 	}
-	return patterns
+	for i, p := range w.Repos {
+		path := fmt.Sprintf("worktrees.repos[%d]", i)
+		w.Repos[i] = projectPath(p, path)
+		if w.Repos[i] == "." || strings.ContainsAny(w.Repos[i], "*?[{") {
+			fail(fmt.Sprintf("%s must be the folder of a repository inside the project (no globs)", jsonOf(p)), path)
+		}
+	}
+	for i, b := range w.Base {
+		if strings.TrimSpace(b) == "" || strings.HasPrefix(b, "-") || strings.ContainsAny(b, " \t\r\n\x00") {
+			fail(fmt.Sprintf("invalid branch name %s", jsonOf(b)), fmt.Sprintf("worktrees.base[%d]", i))
+		}
+	}
+	for i, c := range w.Setup {
+		if strings.TrimSpace(c) == "" {
+			fail("a setup command cannot be empty", fmt.Sprintf("worktrees.setup[%d]", i))
+		}
+	}
+	if d, ok := asString(rec.Get("dir"), "worktrees.dir"); ok {
+		if strings.TrimSpace(d) == "" {
+			fail("worktrees.dir must not be empty", "worktrees.dir")
+		}
+		w.Dir = d
+	}
+	return w
+}
+
+// CopyWorktreeFiles brings the files of `worktrees.copy` that root lacks over from mainRoot, and returns what it
+// copied (relative to root). A file inside one of `worktrees.repos` waits until that repository has its worktree in
+// root: creating its folder first would keep `git worktree add` from making it there.
+func (w *WorktreeSettings) CopyWorktreeFiles(mainRoot, root string) []string {
+	if w == nil || len(w.Copy) == 0 {
+		return nil
+	}
+	return copyFromMain(w.Copy, w.Repos, mainRoot, root)
 }
 
 // copyFromMain copies the files matching patterns that root lacks from the main worktree. Files that exist are never
 // touched, so a worktree keeps the changes made to its copies. It returns what it copied, relative to root.
-func copyFromMain(patterns []string, mainRoot, root string) []string {
+func copyFromMain(patterns, repos []string, mainRoot, root string) []string {
 	srcRoot, err := os.OpenRoot(mainRoot)
 	if err != nil {
 		return nil
@@ -172,7 +250,7 @@ func copyFromMain(patterns []string, mainRoot, root string) []string {
 			continue
 		}
 		for _, rel := range matches {
-			if hasSymlinkComponent(srcRoot, rel) {
+			if hasSymlinkComponent(srcRoot, rel) || inMissingRepo(dstRoot, repos, rel) {
 				continue
 			}
 			if _, err := dstRoot.Lstat(rel); err == nil || !os.IsNotExist(err) {
@@ -184,6 +262,19 @@ func copyFromMain(patterns []string, mainRoot, root string) []string {
 		}
 	}
 	return copied
+}
+
+// inMissingRepo is whether rel lies inside one of repos that has no worktree (no .git) in r yet.
+func inMissingRepo(r *os.Root, repos []string, rel string) bool {
+	for _, repo := range repos {
+		if rel != repo && !strings.HasPrefix(rel, repo+"/") {
+			continue
+		}
+		if _, err := r.Lstat(repo + "/.git"); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // hasSymlinkComponent reports whether rel or any of its parent directories inside r is a symlink.
