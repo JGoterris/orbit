@@ -33,6 +33,9 @@ type Options struct {
 	// Profile is every --profile given, joined with commas
 	Profile    string
 	NoProfiles bool
+	// Branch and Path are for `orbit worktree add`
+	Branch string
+	Path   string
 }
 
 type optSpec struct {
@@ -64,6 +67,8 @@ var optSpecs = []optSpec{
 	{long: "profile", takesValue: true, set: addProfiles},
 	{long: "profiles", takesValue: true, set: addProfiles},
 	{long: "no-profiles", set: func(o *Options, _ string) { o.NoProfiles = true }},
+	{long: "branch", short: "b", takesValue: true, set: func(o *Options, v string) { o.Branch = v }},
+	{long: "path", takesValue: true, set: func(o *Options, v string) { o.Path = v }},
 }
 
 func addProfiles(o *Options, v string) {

@@ -99,8 +99,11 @@ type ServiceConfig struct {
 	// Port is the main host port, used for the port-in-use check, default health and "open"
 	Port int `json:"port,omitempty"`
 	// AutoPort: Port was chosen by orbit (`port: auto`) and is remembered for the project
-	AutoPort bool   `json:"autoPort,omitempty"`
-	URL      string `json:"url,omitempty"`
+	AutoPort bool `json:"autoPort,omitempty"`
+	// NamedPorts are the ports of a service that has several (`port: { http: auto, management: 9080 }`), in
+	// declaration order; Port is the first one. nil for a service with a single port.
+	NamedPorts []NamedPort `json:"namedPorts,omitempty"`
+	URL        string      `json:"url,omitempty"`
 	// Health is nil when there is no health check
 	Health *HealthCheck `json:"health,omitempty"`
 	// ReadyWhen: the service is not ready until its output matches (and Health, if any, passes)
@@ -136,6 +139,42 @@ type ServiceConfig struct {
 	ComposeService string `json:"composeService,omitempty"`
 }
 
+// NamedPort is one of the ports of a service that has several.
+type NamedPort struct {
+	Name string `json:"name"`
+	Port int    `json:"port"`
+	// Auto: orbit chose it (`auto`) and remembers it for the project
+	Auto bool `json:"auto,omitempty"`
+}
+
+// AllPorts are the ports of the service: its named ports, or its single port (with no name), or none.
+func (s *ServiceConfig) AllPorts() []NamedPort {
+	if len(s.NamedPorts) > 0 {
+		return s.NamedPorts
+	}
+	if s.Port != 0 {
+		return []NamedPort{{Port: s.Port, Auto: s.AutoPort}}
+	}
+	return nil
+}
+
+// PortsText describes the ports of the service for people: `:8080`, `:14873 (auto)`, or
+// `http :14873 (auto) · management :14874 (auto)`; "" when it has none.
+func (s *ServiceConfig) PortsText() string {
+	var parts []string
+	for _, p := range s.AllPorts() {
+		t := ":" + strconv.Itoa(p.Port)
+		if p.Name != "" {
+			t = p.Name + " " + t
+		}
+		if p.Auto {
+			t += " (auto)"
+		}
+		parts = append(parts, t)
+	}
+	return strings.Join(parts, " · ")
+}
+
 // TaskConfig is a command run on demand (`orbit run <task>`, the command palette): it is not a service, so orbit
 // neither supervises it nor counts it in the graph.
 type TaskConfig struct {
@@ -148,6 +187,9 @@ type TaskConfig struct {
 	EnvFiles    []EnvFileRef      `json:"envFiles"`
 	// DependsOn are services that have to be ready before the task runs
 	DependsOn []string `json:"dependsOn"`
+	// PositionalArgs (`args: positional`): the arguments of `orbit run <task> -- a b` reach the script as $1, $2…
+	// instead of being appended to cmd
+	PositionalArgs bool `json:"positionalArgs,omitempty"`
 }
 
 // OrbitConfig is a project. Order and GroupOrder keep the declaration order of services and groups.
@@ -171,6 +213,11 @@ type OrbitConfig struct {
 	Plugins map[string]*PluginConfig `json:"plugins,omitempty"`
 	// Worktree is the linked git worktree the project lives in; nil in a main worktree or outside git
 	Worktree *Worktree `json:"worktree,omitempty"`
+	// Worktrees is the `worktrees:` section: how copies of the project in linked worktrees are made; nil without one
+	Worktrees *WorktreeSettings `json:"worktrees,omitempty"`
+	// Warnings are what this load found suspicious without failing: a `${VAR}` nobody sets, a reference to a service
+	// a profile removed…
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // PluginConfig is the entry of a plugin in `plugins:`: `name: true` asks for it, `name: false` turns it off in this

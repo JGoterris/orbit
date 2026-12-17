@@ -62,6 +62,23 @@ func ShellCommand(cmd, shell string, win bool) (argv []string, verbatim bool) {
 	return argv, true
 }
 
+// PosixShell is whether the shell that runs a command (shell, or the default one) takes `-c <script> <$0> <args…>`
+// like sh: not cmd.exe nor PowerShell.
+func PosixShell(shell string, win bool) bool {
+	name := shell
+	if name == "" {
+		return !win
+	}
+	if i := strings.LastIndexAny(name, `\/`); i >= 0 {
+		name = name[i+1:]
+	}
+	switch strings.TrimSuffix(strings.ToLower(name), ".exe") {
+	case "cmd", "pwsh", "powershell":
+		return false
+	}
+	return true
+}
+
 // QuoteArgs quotes args so the shell reads each one back as a single word, for appending to a command line.
 func QuoteArgs(args []string, shell string, win bool) string {
 	name := shell

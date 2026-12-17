@@ -26,7 +26,7 @@ var (
 )
 
 // ReservedNames are orbit's own subcommands; a plugin cannot take one as its name.
-var ReservedNames = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp"}
+var ReservedNames = []string{"up", "down", "logs", "graph", "ls", "init", "validate", "open", "projects", "status", "ctl", "daemon", "run", "update", "plugin", "console", "env", "browse", "mcp", "worktree"}
 
 // coreTypes are the service types of orbit itself; a plugin cannot take them over.
 var coreTypes = []string{"process", "docker", "compose", "external"}

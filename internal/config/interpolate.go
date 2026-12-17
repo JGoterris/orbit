@@ -73,9 +73,15 @@ var varRe = regexp.MustCompile(`\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^
 
 // Interpolate expands ${VAR} in every string of a YAML value with compose's syntax (:-, -, :?, ?, :+, +).
 // `$$` escapes a literal `$` (so `$${VAR}` produces `${VAR}`). It returns a new value.
-func Interpolate(value any, vars map[string]string) any { return interpolateAt(value, vars, "") }
+func Interpolate(value any, vars map[string]string) any { return interpolateAt(value, vars, "", nil) }
 
-func interpolateAt(value any, vars map[string]string, path string) any {
+// interpolateWarn is Interpolate that tells unset about every plain `${VAR}` (no default, no `?`, no `+`) whose VAR
+// is set nowhere, so it becomes "" without a word: often a shell variable written with braces in a `cmd`.
+func interpolateWarn(value any, vars map[string]string, unset func(name, path string)) any {
+	return interpolateAt(value, vars, "", unset)
+}
+
+func interpolateAt(value any, vars map[string]string, path string, unset func(name, path string)) any {
 	switch x := value.(type) {
 	case string:
 		return varRe.ReplaceAllStringFunc(x, func(s string) string {
@@ -84,6 +90,9 @@ func interpolateAt(value any, vars map[string]string, path string) any {
 			}
 			m := varRe.FindStringSubmatch(s)
 			v, set := vars[m[1]]
+			if !set && m[2] == "" && unset != nil {
+				unset(m[1], path)
+			}
 			// with a colon, an empty value counts as unset
 			present := set && (v != "" || !strings.HasPrefix(m[2], ":"))
 			switch strings.TrimPrefix(m[2], ":") {
@@ -110,7 +119,7 @@ func interpolateAt(value any, vars map[string]string, path string) any {
 	case []any:
 		out := make([]any, len(x))
 		for i, v := range x {
-			out[i] = interpolateAt(v, vars, fmt.Sprintf("%s[%d]", path, i))
+			out[i] = interpolateAt(v, vars, fmt.Sprintf("%s[%d]", path, i), unset)
 		}
 		return out
 	case *Map:
@@ -120,7 +129,7 @@ func interpolateAt(value any, vars map[string]string, path string) any {
 			if path != "" {
 				at = path + "." + k
 			}
-			out.Set(k, interpolateAt(x.vals[k], vars, at))
+			out.Set(k, interpolateAt(x.vals[k], vars, at, unset))
 		}
 		return out
 	}

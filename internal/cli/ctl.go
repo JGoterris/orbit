@@ -118,7 +118,7 @@ func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 		}
 		return out
 	}
-	header := []string{"SERVICE", "STATUS", "PID", "UP", "MEM", "DETAIL"}
+	header := []string{"SERVICE", "STATUS", "PID", "UP", "MEM", "PORTS", "DETAIL"}
 	var rows [][]string
 	for _, s := range services {
 		pid, up := "", ""
@@ -129,7 +129,11 @@ func RunStatus(cfg *config.OrbitConfig, asJSON bool) int {
 			up = age(now - s.StartedAt)
 		}
 		text, _ := statusText(s)
-		rows = append(rows, []string{s.Name, text, pid, up, memOf(s), statusDetail(s)})
+		ports := ""
+		if svc := cfg.Services[s.Name]; svc != nil {
+			ports = svc.PortsText()
+		}
+		rows = append(rows, []string{s.Name, text, pid, up, memOf(s), ports, statusDetail(s)})
 	}
 	widths := make([]int, len(header))
 	for i, h := range header {

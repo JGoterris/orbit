@@ -850,6 +850,59 @@ services:
 	}
 }
 
+func TestABusyNamedAutoPortMovesAndAFixedOneFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "orbit.yaml"), []byte(`name: named
+services:
+  api:
+    cmd: "sleep 30"
+    port: { http: auto, management: auto }
+    env: { MGMT: "${self.port.management}" }
+    health: false
+`), 0o644)
+	c, err := config.LoadConfig(config.LoadOptions{Dir: root, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := c.Services["api"].NamedPorts[1].Port
+	s := New(c, Options{StateDir: state.Dir(c)})
+	t.Cleanup(func() { s.Dispose() })
+	s.Init()
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", busy))
+	if err != nil {
+		t.Skip("cannot take the port:", err)
+	}
+	defer l.Close()
+	if !s.Start("api") {
+		t.Fatalf("api did not start: %+v", s.State("api"))
+	}
+	api := s.Service("api")
+	moved := api.NamedPorts[1].Port
+	if moved == busy || moved == 0 || !api.NamedPorts[1].Auto || api.Env["MGMT"] != fmt.Sprint(moved) {
+		t.Fatalf("api = %+v (busy %d)", api, busy)
+	}
+	if p := state.ReadPorts(state.Dir(c))["api/management"]; p != moved {
+		t.Fatalf("ports.json has %d, want %d", p, moved)
+	}
+	if !hasLine(s, "api", func(l logs.Line) bool { return strings.Contains(l.Text, "(management) is in use") }) {
+		t.Fatal("the move is not in the log")
+	}
+
+	// a fixed named port that is taken is an error that names it
+	fixed := svc("db", "sleep 30", func(c *config.ServiceConfig) {
+		c.Port = l.Addr().(*net.TCPAddr).Port
+		c.NamedPorts = []config.NamedPort{{Name: "admin", Port: c.Port}}
+	})
+	s2 := newSup(t, cfgOf(fixed))
+	if s2.Start("db") {
+		t.Fatal("db started on a busy port")
+	}
+	if e := s2.State("db").Error; !strings.Contains(e, "(admin) is already in use") {
+		t.Fatalf("error = %q", e)
+	}
+}
+
 func TestStartOnUnhealthyServiceDoesNotHang(t *testing.T) {
 	s := newSup(t, cfgOf(
 		svc("db", "sleep 30", func(c *config.ServiceConfig) {

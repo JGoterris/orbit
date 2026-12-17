@@ -36,10 +36,7 @@ func RunList(cfg *config.OrbitConfig) int {
 	var rows [][]string
 	for _, name := range cfg.Order {
 		s := cfg.Services[name]
-		port := ""
-		if s.Port != 0 {
-			port = ":" + strconv.Itoa(s.Port)
-		}
+		port := s.PortsText()
 		var runs string
 		switch s.Type {
 		case config.TypeExternal:

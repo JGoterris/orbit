@@ -140,25 +140,34 @@ func (s *Supervisor) Start(name string) bool {
 	s.mu.Unlock()
 	starting()
 
-	if svc.Port != 0 && svc.Type != config.TypeCompose && portInUse(svc) {
+	// every port of the service must be free; an automatic one that someone else took moves to another
+	for i := 0; svc.Type != config.TypeCompose && i < len(svc.AllPorts()); i++ {
+		p := svc.AllPorts()[i]
+		if !portInUse(p.Port, p.Auto) {
+			continue
+		}
 		if !s.isGen(name, gen) {
 			return false
 		}
-		busy, who := svc.Port, platform.WhoListens(svc.Port)
-		if svc.AutoPort {
-			if moved := s.movePort(name, gen, busy, who); moved != nil {
+		busy, who := p.Port, platform.WhoListens(p.Port)
+		if p.Auto {
+			if moved := s.movePort(name, p.Name, gen, busy, who); moved != nil && i < len(moved.AllPorts()) {
 				svc = moved
 			}
 		}
-		if svc.Port == busy || proc.IsPortOpen(svc.Port, "", 0) {
+		p = svc.AllPorts()[i]
+		if p.Port == busy || proc.IsPortOpen(p.Port, "", 0) {
 			if !s.isGen(name, gen) {
 				return false
 			}
-			msg := fmt.Sprintf("port %d is already in use", svc.Port)
-			if who := platform.WhoListens(svc.Port); who != "" {
+			msg := fmt.Sprintf("port %d is already in use", p.Port)
+			if p.Name != "" {
+				msg = fmt.Sprintf("port %d (%s) is already in use", p.Port, p.Name)
+			}
+			if who := platform.WhoListens(p.Port); who != "" {
 				msg += " by " + who
 			}
-			if !svc.AutoPort && s.Config().Worktree != nil {
+			if !p.Auto && s.Config().Worktree != nil {
 				msg += " — another worktree of the project may be using it: `port: auto`, passed on with ${self.port}, gives each copy its own"
 			}
 			s.fail(name, msg, true)
@@ -287,21 +296,21 @@ func (s *Supervisor) Start(name string) bool {
 	}
 }
 
-// portInUse is whether something listens on the port of svc. For a `port: auto` one, which orbit would move, it gives
-// the previous run of the service a moment to let go of it first: a restart must not change the port for nothing.
-func portInUse(svc *config.ServiceConfig) bool {
-	open := proc.IsPortOpen(svc.Port, "", 0)
-	for i := 0; open && svc.AutoPort && i < 8; i++ {
+// portInUse is whether something listens on port. For a `port: auto` one, which orbit would move, it gives the
+// previous run of the service a moment to let go of it first: a restart must not change the port for nothing.
+func portInUse(port int, auto bool) bool {
+	open := proc.IsPortOpen(port, "", 0)
+	for i := 0; open && auto && i < 8; i++ {
 		time.Sleep(250 * time.Millisecond)
-		open = proc.IsPortOpen(svc.Port, "", 0)
+		open = proc.IsPortOpen(port, "", 0)
 	}
 	return open
 }
 
-// movePort gives the `port: auto` service name, whose port busy someone else took, a new port, and applies it to the
-// project like an edit of orbit.yaml: the running services that refer to it restart with the new value. It returns the
-// new config of the service, nil when it could not move it.
-func (s *Supervisor) movePort(name string, gen, busy int, who string) *config.ServiceConfig {
+// movePort gives the `port: auto` port of service name (portName, "" for its only port), which someone else took
+// (busy), a new port, and applies it to the project like an edit of orbit.yaml: the running services that refer to it
+// restart with the new value. It returns the new config of the service, nil when it could not move it.
+func (s *Supervisor) movePort(name, portName string, gen, busy int, who string) *config.ServiceConfig {
 	// moving the port reloads orbit.yaml, which would apply edits nobody confirmed yet
 	if s.Pending() != nil {
 		s.Log(name, fmt.Sprintf("⚠ port %d is in use, but orbit.yaml has changes waiting to be applied (U): apply or undo them, then start it again to get another port", busy))
@@ -311,11 +320,13 @@ func (s *Supervisor) movePort(name string, gen, busy int, who string) *config.Se
 	// the fixed ports of the project; AutoPorts already keeps the automatic ones apart
 	avoid := map[int]bool{busy: true}
 	for _, other := range prev.Services {
-		if other.Port != 0 && !other.AutoPort {
-			avoid[other.Port] = true
+		for _, p := range other.AllPorts() {
+			if !p.Auto {
+				avoid[p.Port] = true
+			}
 		}
 	}
-	port, err := state.ReassignPort(prev.Root, prev.Name, name, avoid)
+	port, err := state.ReassignPort(prev.Root, prev.Name, config.PortKey(name, portName), avoid)
 	if err != nil {
 		s.Log(name, "⚠ could not pick another port: "+err.Error())
 		return nil
@@ -324,7 +335,11 @@ func (s *Supervisor) movePort(name string, gen, busy int, who string) *config.Se
 	if who != "" {
 		by = " by " + who
 	}
-	s.Log(name, fmt.Sprintf("⚠ port %d is in use%s — `port: auto` moves it to %d", busy, by, port))
+	what := fmt.Sprintf("port %d", busy)
+	if portName != "" {
+		what += " (" + portName + ")"
+	}
+	s.Log(name, fmt.Sprintf("⚠ %s is in use%s — `port: auto` moves it to %d", what, by, port))
 
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()

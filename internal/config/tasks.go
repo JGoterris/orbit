@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -26,14 +27,25 @@ func parseTask(name string, raw any, root string) *TaskConfig {
 			cwd = filepath.Join(root, cwd)
 		}
 	}
+	positional := false
+	if s, ok := asString(rec.Get("args"), path+".args"); ok {
+		switch s {
+		case "append":
+		case "positional":
+			positional = true
+		default:
+			fail(fmt.Sprintf("invalid args %s (expected append or positional)", jsonOf(s)), path+".args")
+		}
+	}
 	return &TaskConfig{
-		Name:        name,
-		Description: strOr(rec.Get("description"), path+".description", ""),
-		Cmd:         cmd,
-		Cwd:         cwd,
-		Shell:       strOr(rec.Get("shell"), path+".shell", ""),
-		Env:         asEnv(rec.First("env", "environment"), path+".env"),
-		EnvFiles:    parseEnvFileRefs(rec.Get("env_file"), path+".env_file", root),
-		DependsOn:   orEmpty(asStringList(rec.First("depends_on", "dependsOn"), path+".depends_on")),
+		PositionalArgs: positional,
+		Name:           name,
+		Description:    strOr(rec.Get("description"), path+".description", ""),
+		Cmd:            cmd,
+		Cwd:            cwd,
+		Shell:          strOr(rec.Get("shell"), path+".shell", ""),
+		Env:            asEnv(rec.First("env", "environment"), path+".env"),
+		EnvFiles:       parseEnvFileRefs(rec.Get("env_file"), path+".env_file", root),
+		DependsOn:      orEmpty(asStringList(rec.First("depends_on", "dependsOn"), path+".depends_on")),
 	}
 }

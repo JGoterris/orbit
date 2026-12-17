@@ -139,7 +139,7 @@ func (s *mcpServer) load(project string) (*config.OrbitConfig, error) {
 	}
 	cfg, err := config.LoadConfig(opts)
 	if err == nil {
-		if notice := cfg.CopiedNotice(); notice != "" {
+		for _, notice := range cfg.LoadNotices() {
 			fmt.Fprintln(os.Stderr, "orbit: "+notice)
 		}
 		return cfg, nil
@@ -227,17 +227,18 @@ type mcpProjectIn struct {
 }
 
 type mcpService struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	Description string   `json:"description,omitempty"`
-	Port        int      `json:"port,omitempty"`
-	AutoPort    bool     `json:"autoPort,omitempty" jsonschema:"orbit picked the port (port: auto)"`
-	URL         string   `json:"url,omitempty"`
-	DependsOn   []string `json:"dependsOn,omitempty"`
-	Autostart   bool     `json:"autostart" jsonschema:"started by start without services"`
-	Oneshot     bool     `json:"oneshot,omitempty" jsonschema:"a job that runs to completion (exited means it finished OK)"`
-	Watch       bool     `json:"watch,omitempty" jsonschema:"restarted by orbit when its files change"`
-	Status      string   `json:"status,omitempty"`
+	Name        string         `json:"name"`
+	Type        string         `json:"type"`
+	Description string         `json:"description,omitempty"`
+	Port        int            `json:"port,omitempty"`
+	AutoPort    bool           `json:"autoPort,omitempty" jsonschema:"orbit picked the port (port: auto)"`
+	Ports       map[string]int `json:"ports,omitempty" jsonschema:"every port of a service that has several, by name; port is the first one"`
+	URL         string         `json:"url,omitempty"`
+	DependsOn   []string       `json:"dependsOn,omitempty"`
+	Autostart   bool           `json:"autostart" jsonschema:"started by start without services"`
+	Oneshot     bool           `json:"oneshot,omitempty" jsonschema:"a job that runs to completion (exited means it finished OK)"`
+	Watch       bool           `json:"watch,omitempty" jsonschema:"restarted by orbit when its files change"`
+	Status      string         `json:"status,omitempty"`
 }
 
 type mcpGroup struct {
@@ -293,7 +294,7 @@ func (s *mcpServer) overview(_ context.Context, _ *mcp.CallToolRequest, in mcpPr
 	for _, name := range cfg.Order {
 		svc := cfg.Services[name]
 		out.Services = append(out.Services, mcpService{Name: name, Type: string(svc.Type), Description: svc.Description,
-			Port: svc.Port, AutoPort: svc.AutoPort, URL: svc.URL, DependsOn: svc.DependsOn, Autostart: svc.Autostart,
+			Port: svc.Port, AutoPort: svc.AutoPort, Ports: namedPorts(svc), URL: svc.URL, DependsOn: svc.DependsOn, Autostart: svc.Autostart,
 			Oneshot: svc.Oneshot, Watch: svc.Watch != nil, Status: statuses[name]})
 	}
 	for _, g := range cfg.GroupOrder {
@@ -309,27 +310,40 @@ func (s *mcpServer) overview(_ context.Context, _ *mcp.CallToolRequest, in mcpPr
 // ------------------------------------------------------------------ status
 
 type mcpServiceState struct {
-	Name      string   `json:"name"`
-	Status    string   `json:"status"`
-	Pid       int      `json:"pid,omitempty"`
-	Container string   `json:"container,omitempty"`
-	Uptime    string   `json:"uptime,omitempty"`
-	Port      int      `json:"port,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	Health    string   `json:"health,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	ExitCode  *int     `json:"exitCode,omitempty"`
-	Restarts  int      `json:"restarts,omitempty"`
-	WaitingOn []string `json:"waitingOn,omitempty"`
-	Watch     string   `json:"watch,omitempty" jsonschema:"active, paused or pending, for a service with watch"`
-	Memory    string   `json:"memory,omitempty"`
-	Adopted   bool     `json:"adopted,omitempty" jsonschema:"a container that was already running: stopping orbit leaves it running"`
+	Name      string         `json:"name"`
+	Status    string         `json:"status"`
+	Pid       int            `json:"pid,omitempty"`
+	Container string         `json:"container,omitempty"`
+	Uptime    string         `json:"uptime,omitempty"`
+	Port      int            `json:"port,omitempty"`
+	Ports     map[string]int `json:"ports,omitempty" jsonschema:"every port of a service that has several, by name"`
+	URL       string         `json:"url,omitempty"`
+	Health    string         `json:"health,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	ExitCode  *int           `json:"exitCode,omitempty"`
+	Restarts  int            `json:"restarts,omitempty"`
+	WaitingOn []string       `json:"waitingOn,omitempty"`
+	Watch     string         `json:"watch,omitempty" jsonschema:"active, paused or pending, for a service with watch"`
+	Memory    string         `json:"memory,omitempty"`
+	Adopted   bool           `json:"adopted,omitempty" jsonschema:"a container that was already running: stopping orbit leaves it running"`
 }
 
 type mcpStatus struct {
 	Project  string            `json:"project"`
 	Running  bool              `json:"running" jsonschema:"an orbit (daemon or TUI) runs the project; when false every service is stopped"`
 	Services []mcpServiceState `json:"services"`
+}
+
+// namedPorts are the ports of a service that has several, by name; nil otherwise.
+func namedPorts(svc *config.ServiceConfig) map[string]int {
+	if len(svc.NamedPorts) == 0 {
+		return nil
+	}
+	out := map[string]int{}
+	for _, p := range svc.NamedPorts {
+		out[p.Name] = p.Port
+	}
+	return out
 }
 
 func serviceStates(cfg *config.OrbitConfig, states []supervisor.ServiceState) []mcpServiceState {
@@ -340,7 +354,7 @@ func serviceStates(cfg *config.OrbitConfig, states []supervisor.ServiceState) []
 		s := mcpServiceState{Name: st.Name, Status: string(st.Status), Pid: st.Pid, Health: st.Health, Error: st.Error,
 			ExitCode: st.ExitCode, Restarts: st.Restarts, WaitingOn: st.WaitingOn, Watch: st.Watch, Adopted: st.Adopted}
 		if svc := cfg.Services[st.Name]; svc != nil {
-			s.Port, s.URL = svc.Port, svc.URL
+			s.Port, s.Ports, s.URL = svc.Port, namedPorts(svc), svc.URL
 			if svc.Type == config.TypeDocker && up {
 				s.Container = runner.ContainerName(cfg.Scope(), st.Name)
 			}
@@ -366,7 +380,7 @@ func (s *mcpServer) status(_ context.Context, _ *mcp.CallToolRequest, in mcpProj
 		out := mcpStatus{Project: cfg.Name, Services: []mcpServiceState{}}
 		for _, name := range cfg.Order {
 			out.Services = append(out.Services, mcpServiceState{Name: name, Status: string(supervisor.Stopped),
-				Port: cfg.Services[name].Port, URL: cfg.Services[name].URL})
+				Port: cfg.Services[name].Port, Ports: namedPorts(cfg.Services[name]), URL: cfg.Services[name].URL})
 		}
 		return nil, out, nil
 	}

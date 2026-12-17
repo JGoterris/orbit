@@ -137,7 +137,7 @@ orbit ctl reload --profile light # changes the profiles of an orbit that is alre
 ```
 
 Which ones are active, first match wins: `--profile` / `--no-profiles`, `ORBIT_PROFILES`, the selection saved for the
-project, `default_profiles`. A `--profile` given to `orbit`, `up` or `ctl` (and a change made in the TUI) is **remembered for the project**, so
+project, `default_profiles` (plus, in a linked git worktree, [`worktrees.profiles`](#git-worktrees)). A `--profile` given to `orbit`, `up` or `ctl` (and a change made in the TUI) is **remembered for the project**, so
 the next `orbit` opens with the same ones; use `--no-profiles` to clear it. Commands that only look (`ls`, `graph`,
 `validate`…) use the flag without saving it. A name that does not exist
 is an error (with a suggestion), except in the saved selection: a profile you deleted since is just ignored.
@@ -146,8 +146,15 @@ In the TUI, `p` opens the profile picker (`space` toggles, `enter` shows what wo
 services that differ are started, stopped or restarted, as with any other `orbit.yaml` edit. The active ones show in
 the header (`⚑ debug`). `orbit validate` checks every profile, active or not.
 
-If a profile removes a service that another one depends on, loading fails and says which profile removed it:
-override that `depends_on` in the same profile.
+When a profile removes a service:
+
+- it is taken out of the `groups` that list it too, and a group left empty goes with it. A name in a group that never
+  existed is still an error.
+- a `${services.<name>.…}` reference to it becomes empty, with a warning that says which profile removed it (on the
+  terminal, in the TUI and in `orbit validate`), so profiles that trim the stack combine with one that rewires URLs.
+  Give the reference a default to choose the value: `${services.worker.url:-http://localhost:0}`.
+- a `depends_on` on it is still an error that says which profile removed it: override that `depends_on` in the same
+  profile.
 
 ## Tasks
 
@@ -160,6 +167,25 @@ orbit run                        # lists the tasks
 orbit run migrate                # runs it here, on your terminal; orbit exits with the task's exit code
 orbit run test -- -run TestFoo   # what follows -- is appended to the command (quoted for the shell)
 ```
+
+A script of several lines reads its arguments as `$1`, `$2`… (`$@`) with `args: positional`: they are passed to the
+shell as positional parameters instead of being appended to the text (the task's name is `$0`). It needs a POSIX
+shell (`sh`, `bash`, `zsh`…; on Windows, set `shell:`).
+
+```yaml
+tasks:
+  release:
+    args: positional             # default: append
+    cmd: |
+      version="$1"; notes="${2:-}"
+      git tag "v$version" -m "$notes"
+```
+
+orbit interpolates `${VAR}` in every string, `cmd` included, so a shell variable written with braces is replaced by
+orbit (with nothing, if it is not set) before the shell sees it: write `$${VAR}` (or `$VAR`) for the shell's own. A
+`${VAR}` that is set nowhere and has no default is reported as a warning when orbit loads and by `orbit validate`,
+with where it is. (In the example above, `${2:-}` is left alone: orbit only reads names that start with a letter or
+`_`.)
 
 - With `depends_on`, `orbit run` asks the orbit that has the project open (`orbit up`, the TUI or the daemon) to
   start those services and waits until they are ready. If nothing is running it tells you what to start.
@@ -295,6 +321,8 @@ tasks:
 ```
 
 - `.port` is the service's `port:` (or the host port of its first `ports` mapping, or the one in the compose file).
+- `${services.<name>.port:-8080}` (or `.url:-…`) gives a default for when the service is not there (not declared,
+  or removed by a profile) or has no port: a reference with one never fails.
 - `.url` is its `url:` when it has one, `http://localhost:<port>` otherwise. A `url:` may refer to ports, its own
   included, but not to another service's `url`.
 - orbit only tells the service its port through what you write: pass it on in `env` or `cmd`, as above. Otherwise
@@ -307,6 +335,38 @@ tasks:
   a previous run of the service a moment to let go of it) and says so in its log. The new port is applied like an
   edit of `orbit.yaml`: the running services that refer to it restart with the new value, and the ones waiting for it
   start with it. While `orbit.yaml` has edits you have not applied (`U`), it does not move: apply or undo them first.
+
+### Several ports per service
+
+A service that listens on more than one port (an application and its management or metrics port, a debugger, gRPC
+next to HTTP…) gives each one a name, fixed or `auto`:
+
+```yaml
+services:
+  api:
+    cmd: ./mvnw spring-boot:run
+    port:
+      http: auto                                 # the first one is the main port
+      management: auto
+      debug: 5005
+    env:
+      SERVER_PORT: ${self.port.http}
+      MANAGEMENT_SERVER_PORT: ${self.port.management}
+    health: http://localhost:${self.port.management}/actuator/health/readiness
+  web:
+    cmd: vite --port ${self.port} --strictPort
+    port: auto
+    env: { API_URL: "${services.api.url}" }      # the main port: http://localhost:<http>
+```
+
+- `${self.port.<name>}` / `${services.<name>.port.<name>}` are each port. `.port` and `.url` are the first one, so
+  what refers to a service with a single port keeps working when it gets more.
+- Each `auto` port is chosen, remembered (`ports.json`) and moved when another program takes it like any other.
+  orbit checks all of them before starting the service.
+- The detail of the service in the TUI, `orbit status` and the MCP tools show them all
+  (`http :14873 (auto) · management :14874 (auto)`).
+- A profile or `orbit.local.yaml` merges the mapping as usual: `port: { http: auto, management: auto }` over fixed
+  ones turns them automatic.
 
 ## Git worktrees
 
@@ -321,7 +381,8 @@ orbit: its own daemon, state and logs, side by side with the main worktree's. or
   Bind mounts (`./data:/data`) are paths inside the worktree, already apart. Volumes in `docker_args` are left as
   written.
 - **Ports**: `port: auto` gives each copy its own (see above). A fixed `port:` stays what it is, so the second copy
-  that starts finds it taken; the error says so.
+  that starts finds it taken; the error says so. To keep fixed ports in the main worktree and automatic ones in the
+  copies, put the `auto` ones in a profile and list it in `worktrees.profiles` (below).
 - The main worktree keeps the names it always had, so nothing that already runs there changes. The TUI header and
   `orbit projects` show which worktree a project is in (`⎇ feat-x`).
 
@@ -334,7 +395,80 @@ worktrees:
 ```
 
 A file the worktree already has is never overwritten, so its own edits stay. orbit says what it copied (on the
-terminal, or as a toast in the TUI).
+terminal, or as a toast in the TUI). `orbit worktree sync` copies them on demand.
+
+### Settings of the copies
+
+```yaml
+worktrees:
+  copy: [.env, orbit.local.yaml, web/.env, backend/.env]
+  profiles: [worktree]          # active by default in a linked worktree, on top of default_profiles
+  repos: [backend, web]         # nested repositories that get a worktree too (see below)
+  base: [develop, main]         # where a new branch starts from: the first one that exists
+  setup:                        # run in the new copy, in order, by `orbit worktree add`
+    - cd web && pnpm install --frozen-lockfile
+  dir: ../shop.wt               # where `orbit worktree add` puts copies (default: ../<repository>.wt)
+
+profiles:
+  worktree:
+    services:
+      api: { port: { http: auto, management: auto } }
+      web: { port: auto }
+```
+
+- `profiles`: in a linked worktree they are active from the very first start, whoever starts it (you, `orbit up`, an
+  agent over MCP), without remembering any `--profile`. `--profile`, `--no-profiles`, `ORBIT_PROFILES` and the saved
+  selection still win, as they do over `default_profiles`. The main worktree and projects outside git ignore it;
+  `orbit validate` checks the names anyway. A profile is also where a copy can leave out what must not run twice
+  (`autostart: false` on a queue consumer that would steal the main worktree's messages).
+- `setup` commands are run by the default shell (`sh`, or `cmd.exe` on Windows) in the folder of `orbit.yaml` of the
+  new copy, with `ORBIT_WORKTREE` (its name) and `ORBIT_WORKTREE_ROOT`. orbit does not interpolate them: `$VAR` is the
+  shell's.
+
+### `orbit worktree`
+
+```bash
+orbit worktree add feat-x                 # branch feat-x, in ../shop.wt/feat-x
+orbit worktree add fix --branch bug/123 --path ~/copies/fix
+orbit worktree ls                         # NAME, BRANCH, ORBIT (running / stopped), PATH
+orbit worktree rm feat-x                  # stops its orbit and removes its worktrees
+```
+
+`add` makes the worktree of the repository that holds `orbit.yaml` and then one of each `worktrees.repos`, all on
+the same branch, which is, for each repository: its local branch of that name, else origin's (tracked), else a new
+one from the first of `base` that exists (origin's first, after a `git fetch`; without `base`, origin's default
+branch). A fetch that fails (no network) is a warning. Then it copies `worktrees.copy` (only now that every folder is
+a worktree: copying `web/.env` first would create `web/` and keep git from making the worktree there) and runs
+`setup`. If a step fails it says what it had created, and undoes nothing.
+
+`rm` stops the copy's orbit (`orbit down` there), then removes the worktrees of `repos` and the main one. It refuses,
+removing nothing, if any of them has uncommitted changes (the files `worktrees.copy` brought over do not count) or
+commits that are on no remote; `--force` removes them anyway. **Branches are never deleted.**
+
+### Several repositories in one folder
+
+orbit tells a copy apart by the `.git` file git leaves in a linked worktree, so the folder of `orbit.yaml` has to be
+in a repository. When it is a plain folder that holds several repositories, make it a small repository of its own
+that tracks only `orbit.yaml` (and whatever else belongs to the whole workspace), and list the others in
+`worktrees.repos`:
+
+```gitignore
+# .gitignore of the workspace folder: ignore everything but these
+/*
+!/.gitignore
+!/orbit.yaml
+```
+
+```
+workspace/              ← git repository: .gitignore + orbit.yaml
+├── orbit.yaml          ← worktrees.repos: [backend, web]
+├── backend/            ← its own repository (ignored by the workspace's)
+└── web/                ← its own repository
+```
+
+`orbit worktree add feat-x` then gives `../workspace.wt/feat-x/` a worktree of the workspace (with `orbit.yaml`),
+and inside it worktrees of `backend` and `web`, all on `feat-x`. Inside a copy, orbit also waits to copy a file of
+`worktrees.copy` that lies in one of `repos` until that repository has its worktree there.
 
 Every container orbit creates is labelled with the folder of the project (`orbit.root`), and orbit never adopts,
 replaces or removes a container labelled for another folder. That also protects two clones of a repository that share

@@ -12,6 +12,9 @@ import (
 // RunValidate checks the orbit.yaml (`orbit validate`); exit code 1 when it has errors.
 func RunValidate(opts config.LoadOptions) int {
 	res := config.ValidateFile(opts)
+	for _, w := range res.Warnings {
+		fmt.Fprintf(os.Stderr, "%s %s\n", yellow("⚠"), w)
+	}
 	if len(res.Errors) > 0 {
 		for _, e := range res.Errors {
 			fmt.Fprintf(os.Stderr, "%s %s\n", red("✖"), e)

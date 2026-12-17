@@ -55,11 +55,13 @@
   palette, with the project's env and optional `depends_on` services started first. Not services: never started by `S`.
 - **Automatic ports and references**: `port: auto` picks a free port, remembers it and moves it if another program
   takes it; `${services.db.port}`, `${services.api.url}` and `${self.port}` wire services together anywhere in
-  `orbit.yaml`, so no port number is written twice. See
+  `orbit.yaml`, so no port number is written twice. A service can have several named ports
+  (`port: { http: auto, management: auto }`). See
   [configuration](configuration.md#automatic-ports-and-references-between-services).
 - **Git worktrees**: each worktree runs its own copy of the stack, with its own containers, compose project and
-  named volumes, and `worktrees.copy` brings over the untracked files (`.env`…) a new worktree lacks. See
-  [configuration](configuration.md#git-worktrees).
+  named volumes; `worktrees.copy` brings over the untracked files (`.env`…) a new worktree lacks and
+  `worktrees.profiles` switches the copies to their own ports. `orbit worktree add|ls|rm` makes and removes copies,
+  nested repositories included. See [configuration](configuration.md#git-worktrees).
 - **MCP server** (`orbit mcp`): coding agents get orbit's own tools (overview, status, logs, start, stop, restart,
   run a task, reload), and `orbit mcp install claude|codex|gemini|cursor|vscode|opencode` adds it to the agent. See
   [AI agents](agents.md#the-mcp-server).

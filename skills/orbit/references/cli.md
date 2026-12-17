@@ -25,6 +25,8 @@ service name can also be a group name from `orbit.yaml`, which expands to its me
 | `orbit logs -f [svc…]` | **yes** | Follows the logs. Only with a timeout. |
 | `orbit run` | no | Lists the tasks. |
 | `orbit run <task> [-- args]` | until it ends | Runs a task in the foreground; its exit code is orbit's. |
+| `orbit worktree ls` | no | The copies of the project in git worktrees, their branch and whether their orbit runs. |
+| `orbit worktree add <name>` / `rm <name>` | no | Creates / removes a copy of the project (git worktrees, setup commands). Only when the user asks; never `rm --force` unless they say so. |
 | `orbit ls` | no | Services, groups, tasks and profiles. |
 | `orbit graph` | no | Dependency graph. |
 | `orbit validate` | no | Checks `orbit.yaml` (errors, unknown keys). Exit code 1 if invalid. |
